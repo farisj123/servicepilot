@@ -1,82 +1,47 @@
-# ServicePilot
+# ServicePilot — IT Service Desk
 
-ServicePilot is a beginner portfolio project for learning IT Support and IT Service Management. This first milestone is a small project foundation: an Expo app, a FastAPI health endpoint, PostgreSQL configuration, and automated checks.
+ServicePilot is a beginner portfolio project for learning IT support and IT service management. The source project contains an Expo client, a FastAPI API, and PostgreSQL-backed account and ticket workflows.
 
-There is no authentication, ticket management, or AI feature in this milestone.
+The documentation in this folder is reconciled against the local source tree at `D:\servicepilot-pr2-test`. That local tree could not be tied to a verified Git commit, so it should not be treated as proof of the exact GitHub or production revision.
 
-## What you need
+## Implemented in the inspected source
 
-- Python 3.11 or newer
-- Node.js 22.13 or newer and npm
-- Docker Desktop for the PostgreSQL service (optional for the API health check)
-- Android Studio for an Android emulator, or Xcode on macOS for an iOS simulator
+- Register and sign in with role-based accounts.
+- Create and work with shared support tickets, including status and priority, search, filters, sorting, and pagination.
+- Password reset using hashed, expiring, single-use tokens. The backend includes an SMTP send path; successful real-world email delivery has not been verified.
+- Administrator-only user listing. Registration assigns the `staff` role, and the repository does not document a safe first-administrator provisioning process.
 
-## Run the API
+SMS delivery, ticket email notifications, AI assistance, and a documented feature roadmap were not found in the inspected source. See [feature status](docs/FEATURES.md).
 
-Open a terminal in the project folder:
+## Technology
 
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[test]"
-uvicorn app.main:app --reload
-```
+| Area | Technology |
+| --- | --- |
+| Client | Expo, React Native, TypeScript, React Native Web |
+| API | Python 3.11+, FastAPI, SQLAlchemy |
+| Database | PostgreSQL, accessed through psycopg |
+| Local orchestration | Docker Compose |
+| Checks | pytest, TypeScript (`tsc`), Vitest, Expo web export |
 
-The API runs at `http://localhost:8000`. Open `http://localhost:8000/health` to check that it is responding. This endpoint does not require PostgreSQL.
+## Local development
 
-## Run the Expo app
+Required software and reproducible setup steps are in [Local setup](docs/LOCAL_SETUP.md). In brief, the project uses Python 3.11 or newer, Node.js 22.13 or newer with npm, and Docker Compose for the PostgreSQL-backed API. The checked-in `.env.example` contains `POSTGRES_PASSWORD` only; Compose also requires a locally chosen `JWT_SECRET_KEY` in the untracked root `.env` file.
 
-Open a second terminal:
+The Expo client defaults to `http://localhost:8000` for its API. Its public `EXPO_PUBLIC_API_URL` setting can point to another API address; never put credentials in `EXPO_PUBLIC_*` variables.
 
-```powershell
-cd mobile
-npm install
-npm run start
-```
+## API and architecture
 
-Press `w` for web or `a` for an Android emulator. To launch the web target directly, use `npm run web`. The iOS simulator requires macOS; on a Mac, press `i` or run `npm run ios`.
+The API includes health, authentication, password recovery, ticket, and administrator routes. See [architecture and API reference](docs/ARCHITECTURE.md). FastAPI's interactive API documentation is available at `/docs` while the API is running.
 
-The app checks `http://localhost:8000/health` by default. For an Android emulator, create `mobile/.env` with `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000`. `EXPO_PUBLIC_*` values are included in the client app, so never put passwords or secret keys in them.
+## Testing
 
-## Run PostgreSQL with Docker Compose
+The repository provides backend pytest tests, frontend TypeScript checks, Vitest unit tests for ticket utilities, and an Expo web export. See [testing](docs/TESTING.md) for exact commands and which checks are included in GitHub Actions. No test or build result is implied by this documentation.
 
-Copy `.env.example` to `.env` and replace the example database password with a local password. Then run from the project folder:
+## Deployment and live addresses
 
-```sh
-docker compose up --build
-```
+The original source contains a backend Dockerfile and a GitHub Actions CI workflow, but no deployment workflow or Antideploy configuration. The addresses below were supplied as existing project URLs; this local source inspection does not verify that they are live or running this source revision:
 
-This starts PostgreSQL and the API. Stop the services with `docker compose down`. The `.env` file is ignored by Git; do not commit it.
+- Frontend: [dist-2.antideploy.app](https://dist-2.antideploy.app)
+- Backend: [backend-3.antideploy.app](https://backend-3.antideploy.app)
 
-## Run the checks
-
-```sh
-cd backend
-python -m pip install -e ".[test]"
-python -m pytest
-```
-
-```sh
-cd mobile
-npm install
-npx expo export --platform web
-npm run typecheck
-```
-
-GitHub Actions runs the backend tests, checks Expo's TypeScript types and exports the app for web on pushes and pull requests.
-
-## Project layout
-
-```text
-backend/                 FastAPI application and pytest tests
-mobile/                  Expo + React Native app (web, Android, iOS)
-.github/workflows/ci.yml GitHub Actions checks
-docker-compose.yml       PostgreSQL and API services
-.env.example             Local environment variable template
-AGENTS.md                Setup and contribution notes
-```
-
-## Next milestones
-
-This foundation intentionally stays small. Add one feature at a time in a later milestone, starting with a clearly scoped IT support workflow.
+See [deployment notes](docs/DEPLOYMENT.md) for the source-supported boundary and the separate deployment-copy caveat.

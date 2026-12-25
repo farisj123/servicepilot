@@ -91,6 +91,62 @@ async function authSubmit(formId, path, errorId) {
 }
 $("loginForm").onsubmit = e => { e.preventDefault(); authSubmit("loginForm", "/api/auth/login", "loginError"); };
 $("signupForm").onsubmit = e => { e.preventDefault(); authSubmit("signupForm", "/api/auth/signup", "signupError"); };
+/* ---------- forgot / reset password (code page stays visible) ---------- */
+function showResetStep(email, statusText) {
+  $("resetStep").classList.remove("hidden");
+  if (email) $("forgotEmail").value = email;
+  if (statusText) $("forgotStatus").textContent = statusText;
+  try { sessionStorage.setItem("itpilot-reset-email", $("forgotEmail").value.trim()); } catch {}
+  showPage("publicView", "forgot");
+}
+async function requestResetCode() {
+  $("forgotError").textContent = "";
+  await ensureCsrf();
+  const email = $("forgotEmail").value.trim();
+  if (!email) { $("forgotError").textContent = "Enter your registered email first."; return; }
+  $("forgotSend").disabled = true;
+  $("forgotStatus").textContent = "Sending recovery code…";
+  try {
+    const d = await api("/api/auth/forgot-password",
+      { method: "POST", body: JSON.stringify({ email }) });
+    const delivery = {
+      sent: "Code sent to your registered email. Check inbox and spam.",
+      logged: "Code created, but email delivery is not configured on this server yet (logged in the app outbox). Please contact the admin if it does not arrive.",
+      failed: "Code created, but email delivery failed. Please try again or contact the admin.",
+      queued: d.message,
+    }[d.delivery] || d.message;
+    showResetStep(email, delivery);
+    $("resetCode").focus();
+  } catch (e) {
+    $("forgotStatus").textContent = "";
+    $("forgotError").textContent = e.message;
+    showResetStep(email, "");
+  } finally { $("forgotSend").disabled = false; }
+}
+$("forgotForm").onsubmit = e => { e.preventDefault(); requestResetCode(); };
+$("forgotResend").onclick = () => requestResetCode();
+$("resetForm").onsubmit = async e => {
+  e.preventDefault();
+  $("forgotError").textContent = "";
+  await ensureCsrf();
+  const email = $("forgotEmail").value.trim();
+  try {
+    const d = await api("/api/auth/reset-password", { method: "POST", body: JSON.stringify({
+      email, code: $("resetCode").value.trim(),
+      new_password: $("resetPassword").value }) });
+    try { sessionStorage.removeItem("itpilot-reset-email"); } catch {}
+    $("resetStep").classList.add("hidden");
+    $("forgotStatus").textContent = d.message;
+    const loginEmail = document.querySelector("#loginForm input[name=email]");
+    if (loginEmail) loginEmail.value = email;
+    showPage("publicView", "signin");
+    $("loginError").textContent = d.message;
+  } catch (err) {
+    $("forgotError").textContent = err.message;
+    showResetStep(email, $("forgotStatus").textContent);
+  }
+};
+
 $("logout").onclick = async () => {
   try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch {}
   currentUser = null;
@@ -399,6 +455,14 @@ $("chatInput").addEventListener("keydown", e => { if (e.key === "Enter") askAssi
   await ensureCsrf();
   if (location.pathname === "/signup") showPage("publicView", "signup");
   else if (location.pathname === "/login") showPage("publicView", "signin");
+  else if (location.pathname === "/forgot-password") showPage("publicView", "forgot");
+  else {
+    try {
+      const pending = sessionStorage.getItem("itpilot-reset-email");
+      if (pending) showResetStep(pending,
+        "Welcome back — your code page was kept for you. Enter the code from your email, or send a new code.");
+    } catch {}
+  }
   try { const { user } = await api("/api/auth/me"); enterApp(user); }
   catch { /* stay on public pages */ }
   setInterval(() => { if (currentUser) refreshAll(); }, 30000);

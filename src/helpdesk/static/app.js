@@ -635,3 +635,18 @@ if ($("loadDemo")) $("loadDemo").onclick = () => {
   if (p) p.then(() => { btn.textContent = "▶ Playing demo video"; })
     .catch(() => { btn.textContent = "▶ Tap the video to play"; video.focus(); });
 };
+
+// Meta APIs status (honest, env-based) on Contact page
+(async () => {
+  const box = document.getElementById("metaStatus");
+  if (!box) return;
+  try {
+    const r = await fetch("/api/meta-status");
+    const d = await r.json();
+    const names = {whatsapp_business_cloud_api:"WhatsApp Business Cloud API",
+      meta_graph_api:"Meta Graph API", facebook_page:"Facebook Page",
+      instagram:"Instagram", sms_works:"The SMS Works (SMS fallback)"};
+    box.textContent = Object.entries(d.meta_apis || {}).map(([k,v]) =>
+      `${names[k] || k}: ${v.configured ? "✅ configured" : "⚪ not configured"}`).join(" · ");
+  } catch { box.textContent = "Meta APIs status unavailable."; }
+})();

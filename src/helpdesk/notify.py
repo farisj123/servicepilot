@@ -1,4 +1,4 @@
-"""Email (SMTP) and SMS (Twilio) notifications, configured by env only.
+"""Email (Brevo API / SMTP) and SMS (Twilio) notifications, env only.
 
 Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
 
@@ -9,6 +9,7 @@ silently lost. Senders are injectable for tests.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import smtplib
@@ -17,6 +18,33 @@ import urllib.request
 from email.message import EmailMessage
 
 log = logging.getLogger("helpdesk.notify")
+
+
+def brevo_configured(env=os.environ) -> bool:
+    return bool(env.get("BREVO_API_KEY"))
+
+
+def send_brevo_email(to: str, subject: str, body: str, env=os.environ) -> None:
+    """Brevo transactional API (automated sender, never a personal mailbox).
+
+    Env: BREVO_API_KEY (secret, host only), BREVO_SENDER_EMAIL,
+    BREVO_SENDER_NAME. The sender must be a verified Brevo sender.
+    """
+    payload = {
+        "sender": {"name": env.get("BREVO_SENDER_NAME") or "IT Pilot",
+                   "email": env.get("BREVO_SENDER_EMAIL") or "farisjaved31@gmail.com"},
+        "to": [{"email": to}],
+        "subject": subject,
+        "textContent": body,
+    }
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode(), method="POST",
+        headers={"api-key": env["BREVO_API_KEY"],
+                 "Content-Type": "application/json",
+                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 (fixed host)
+        resp.read()
 
 
 def smtp_configured(env=os.environ) -> bool:
@@ -61,11 +89,47 @@ def send_sms(to: str, body: str, env=os.environ) -> None:
 class Notifier:
     """Dispatches to email + SMS, always recording an outbox row."""
 
-    def __init__(self, store, email_sender=None, sms_sender=None, env=None):
+    def __init__(self, store, email_sender=None, sms_sender=None, env=None,
+                 brevo_sender=None):
         self.store = store
         self.env = os.environ if env is None else env
         self.email_sender = email_sender  # None -> real SMTP if configured
         self.sms_sender = sms_sender
+        self.brevo_sender = brevo_sender  # injectable for tests
+
+    def send_password_reset(self, user: dict, code: str) -> dict:
+        """Email a 6-digit recovery code via Brevo; record outbox status.
+
+        The code itself is never written to the outbox/log. Without a
+        BREVO_API_KEY the status is 'logged' with a clear detail.
+        """
+        subject = "IT Pilot password recovery code"
+        body = (f"Hello {user['name']},\n\n"
+                f"Your IT Pilot password recovery code is {code}.\n"
+                "It expires in 30 minutes and can be used once.\n"
+                "If you did not request this, ignore this email.\n\n"
+                "— IT Pilot (Faris Ali Javed)")
+        if self.brevo_sender is None and not brevo_configured(self.env):
+            status = "logged"
+            detail = "Brevo not configured (BREVO_API_KEY missing); code not emailed, logged in app outbox"
+            log.info("password reset logged user=%s", user["id"])
+        else:
+            try:
+                if self.brevo_sender is not None:
+                    self.brevo_sender(user["email"], subject, body)
+                else:
+                    send_brevo_email(user["email"], subject, body, self.env)
+                status, detail = "sent", "Sent via Brevo API"
+            except Exception as exc:
+                status = "failed"
+                detail = f"Brevo delivery failed: {type(exc).__name__}"[:300]
+                log.warning("password reset delivery failed user=%s", user["id"])
+        row = self.store.add_notification(
+            user["id"], None, "email", user["email"], subject,
+            "Password recovery code requested. The code was sent to your "
+            "registered email if delivery is configured; it is not stored here.",
+            status, detail)
+        return {"status": status, "detail": detail, "notification_id": row["id"]}
 
     def notify_ticket(self, user: dict, ticket: dict, event: str) -> list[dict]:
         """event: 'created' or 'solved'."""

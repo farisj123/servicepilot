@@ -8,7 +8,7 @@ hashed), CSRF on every mutating request, rate limiting, validation,
 security headers, no secrets in code (.env.example / docs/SECURITY.md).
 """
 from __future__ import annotations
-import os, time
+import base64, binascii, os, time
 from collections import defaultdict, deque
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -56,6 +56,13 @@ class ChatRequest(BaseModel):
     create_ticket: bool = False
 class RoleRequest(BaseModel):
     role: str = Field(..., pattern="^(user|agent|admin)$")
+class ReviewRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+    text: str = Field(..., min_length=2, max_length=1000)
+class AttachmentRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=200)
+    content_type: str = Field(default="application/octet-stream", max_length=100)
+    data_base64: str = Field(..., max_length=3_000_000)
 
 def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
     env = os.environ if env is None else env
@@ -65,8 +72,8 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
     admin_emails = {e.strip().lower() for e in env.get("HELPDESK_ADMIN_EMAILS", "").split(",") if e.strip()}
     limiter = RateLimiter(int(env.get("HELPDESK_RATE_LIMIT", "10")),
                           int(env.get("HELPDESK_RATE_WINDOW", "900")))
-    app = FastAPI(title="AI IT Helpdesk Assistant", version=VERSION,
-        description="Secure, explainable IT ticket triage with human oversight, by Faris Ali Javed.")
+    app = FastAPI(title="IT Pilot — IT Helpdesk", version=VERSION,
+        description="IT Pilot: secure, explainable IT ticket triage with human oversight, by Faris Ali Javed.")
     app.state.store = store
 
     @app.middleware("http")
@@ -76,7 +83,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
         r.headers["X-Frame-Options"] = "DENY"
         r.headers["Referrer-Policy"] = "same-origin"
         r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; "
-            "style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'")
+            "style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com; "
+            "base-uri 'none'; frame-ancestors 'none'")
         if request.url.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
         return r
 
@@ -171,6 +180,13 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
         if user.get("role") != "admin": raise HTTPException(403, "Admin only.")
         return {"audit": store.list_audit()}
 
+    @app.get("/api/users", tags=["users"])
+    def users(request: Request):
+        user, _ = require_user(request)
+        staff = user.get("role") in ("agent", "admin")
+        return {"total": store.count_users(),
+                "users": store.list_users() if staff else []}
+
     @app.get("/api/stats", tags=["tickets"])
     def stats(request: Request):
         user, _ = require_user(request); return store.stats(user)
@@ -213,6 +229,57 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
             owner = store.get_user(ticket["user_id"]) or user
             notifications = notifier.notify_ticket(owner, ticket, "solved")
         return {"ticket": ticket, "notifications": notifications}
+
+    @app.get("/api/reviews", tags=["reviews"])
+    def reviews(request: Request):
+        require_user(request); return {"reviews": store.list_reviews()}
+
+    @app.post("/api/reviews", status_code=201, tags=["reviews"])
+    def create_review(req: ReviewRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        review = store.add_review(user["id"], req.rating, " ".join(req.text.split()))
+        store.audit(user["id"], "review_created", f"rating {req.rating}")
+        return {"review": review}
+
+    @app.get("/api/tickets/{ticket_id}/attachments", tags=["tickets"])
+    def list_attachments(ticket_id: int, request: Request):
+        user, _ = require_user(request)
+        ticket = (store.get_ticket_any(ticket_id) if user.get("role") in ("agent", "admin")
+                  else store.get_ticket(user["id"], ticket_id))
+        if not ticket: raise HTTPException(404, "Ticket not found.")
+        return {"attachments": store.list_attachments(ticket_id)}
+
+    @app.post("/api/tickets/{ticket_id}/attachments", status_code=201, tags=["tickets"])
+    def add_attachment(ticket_id: int, req: AttachmentRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        ticket = (store.get_ticket_any(ticket_id) if user.get("role") in ("agent", "admin")
+                  else store.get_ticket(user["id"], ticket_id))
+        if not ticket: raise HTTPException(404, "Ticket not found.")
+        allowed = ("image/png", "image/jpeg", "image/gif", "image/webp",
+                   "application/pdf", "video/mp4", "text/plain")
+        if req.content_type not in allowed:
+            raise HTTPException(422, "Only images, PDF, MP4 video or text files can be attached.")
+        try: data = base64.b64decode(req.data_base64, validate=True)
+        except (binascii.Error, ValueError): raise HTTPException(422, "Invalid file data.")
+        if not data or len(data) > 2_000_000:
+            raise HTTPException(422, "File must be between 1 byte and 2 MB.")
+        attachment = store.add_attachment(ticket_id, user["id"],
+            req.filename.replace("/", "_").replace("\\", "_"), req.content_type, data)
+        store.audit(user["id"], "attachment_added", f"ticket {ticket_id} {attachment['filename']}")
+        return {"attachment": attachment}
+
+    @app.get("/api/attachments/{attachment_id}", tags=["tickets"])
+    def download_attachment(attachment_id: int, request: Request):
+        from fastapi.responses import Response as RawResponse
+        user, _ = require_user(request)
+        att = store.get_attachment(attachment_id)
+        if not att: raise HTTPException(404, "Attachment not found.")
+        ticket = (store.get_ticket_any(att["ticket_id"]) if user.get("role") in ("agent", "admin")
+                  else store.get_ticket(user["id"], att["ticket_id"]))
+        if not ticket: raise HTTPException(404, "Attachment not found.")
+        return RawResponse(content=att["data"], media_type=att["content_type"],
+            headers={"Content-Disposition": f'attachment; filename="{att["filename"]}"',
+                     "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/assistant/chat", tags=["assistant"])
     def assistant_chat(req: ChatRequest, request: Request):

@@ -43,5 +43,16 @@ class WebTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, path)
             self.assertIn("IT Pilot", r.text)
 
+    def test_demo_video_mp4_range(self):
+        r = self.client.get("/demo-video.mp4")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"], "video/mp4")
+        self.assertEqual(r.headers["accept-ranges"], "bytes")
+        self.assertEqual(r.content[4:8], b"ftyp")
+        r = self.client.get("/demo-video.mp4", headers={"Range": "bytes=0-99"})
+        self.assertEqual(r.status_code, 206)
+        self.assertEqual(len(r.content), 100)
+        self.assertTrue(r.headers["content-range"].startswith("bytes 0-99/"))
+
 if __name__ == "__main__":
     unittest.main()

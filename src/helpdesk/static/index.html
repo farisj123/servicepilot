@@ -168,8 +168,12 @@
         <a class="btn primary" href="mailto:farisjaved31@gmail.com">✉️ Email the admin</a>
         <a class="btn" href="https://www.linkedin.com/in/faris-a-javed/" target="_blank" rel="noopener">LinkedIn profile</a>
         <a class="btn ghost" href="/docs">API docs</a>
+        <a class="btn" href="https://wa.me/447435692674?text=Hello%20Faris%2C%20I%20need%20IT%20help%20from%20IT%20Pilot" target="_blank" rel="noopener">💬 WhatsApp the admin</a>
       </div>
       <p class="hint">Email: farisjaved31@gmail.com · LinkedIn: linkedin.com/in/faris-a-javed</p>
+      <h2>Meta APIs</h2>
+      <p class="hint">WhatsApp Business Cloud API sends ticket and recovery updates to your registered phone when configured. Meta includes 1,000 free service conversations a month; after that utility/authentication template messages are charged per message — it is not unlimited.</p>
+      <div id="metaStatus" class="hint">Checking Meta APIs status…</div>
     </div>
   </section>
 </div>
@@ -293,7 +297,7 @@
       <section class="page hidden" data-page="updates">
         <h1>Updates</h1>
         <section class="card">
-          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone texts are sent via The SMS Works API when configured — never shown as sent unless delivered.</p>
+          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone updates are sent via WhatsApp (Meta Cloud API) or SMS when configured — never shown as sent unless delivered.</p>
           <div class="stats" id="updateCounts"></div>
           <div class="row"><button class="btn ghost" type="button" id="testDelivery">Send test email &amp; text</button>
           <span id="testDeliveryResult" class="hint" aria-live="polite"></span></div>
@@ -327,7 +331,7 @@
       <section class="page hidden" data-page="admin">
         <h1>Admin</h1>
         <section class="card"><h2>All tickets</h2>
-          <p class="hint">Agents and admin see every ticket. Changing status notifies the ticket owner by email (Brevo) and phone (The SMS Works API when configured).</p>
+          <p class="hint">Agents and admin see every ticket. Changing status notifies the ticket owner by email (Brevo) and phone (WhatsApp/SMS when configured).</p>
           <div id="adminTickets" class="tickets"></div></section>
         <section class="card"><h2>Users and roles</h2><div id="adminUsers"></div></section>
         <section class="card"><h2>Audit log</h2><div id="auditLog" class="mini-list"></div></section>

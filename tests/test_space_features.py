@@ -1,0 +1,73 @@
+import sys, tempfile, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+try:
+    from fastapi.testclient import TestClient
+    from helpdesk.web import create_app
+except ImportError:
+    TestClient = None
+
+@unittest.skipIf(TestClient is None, "fastapi not installed")
+class SpaceFeatureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sent = []
+        self.client = TestClient(create_app(
+            db_path=str(Path(self.tmp.name) / "t.db"), env={},
+            brevo_sender=lambda to, s, b: self.sent.append((to, s))))
+        h = {"X-CSRF-Token": self.client.get("/api/auth/csrf").json()["csrf_token"]}
+        self.client.post("/api/auth/signup", headers=h, json={
+            "name": "Test User", "email": "t@example.com",
+            "phone": "+447700900123", "password": "StrongPass123"})
+        self.headers = {"X-CSRF-Token": self.client.cookies.get("helpdesk_csrf")}
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_queue_public_and_check_email(self):
+        q = self.client.get("/api/queue"); self.assertEqual(q.status_code, 200)
+        self.assertEqual(q.json()["total_users"], 1)
+        r = self.client.post("/api/auth/check-email", headers=self.headers,
+                             json={"email": "t@example.com"})
+        self.assertTrue(r.json()["registered"])
+        r = self.client.post("/api/auth/check-email", headers=self.headers,
+                             json={"email": "new@example.com"})
+        self.assertFalse(r.json()["registered"])
+
+    def test_chat_history_and_public_assistant(self):
+        r = self.client.post("/api/assistant/public-chat", headers=self.headers,
+                             json={"message": "Outlook will not open"})
+        self.assertEqual(r.status_code, 200)
+        self.client.post("/api/assistant/chat", headers=self.headers,
+                         json={"message": "Outlook will not open"})
+        h = self.client.get("/api/assistant/history").json()["messages"]
+        self.assertEqual([m["role"] for m in h], ["user", "assistant"])
+
+    def test_ticket_email_brevo_status_notify_and_retry(self):
+        r = self.client.post("/api/tickets", headers=self.headers,
+                             json={"text": "Office Wi-Fi is down for everyone"})
+        self.assertEqual(r.status_code, 201)
+        notes = r.json()["notifications"]
+        email = [n for n in notes if n["channel"] == "email"][0]
+        sms = [n for n in notes if n["channel"] == "sms"][0]
+        self.assertEqual(email["status"], "sent")          # Brevo sender used
+        self.assertEqual(sms["status"], "logged")          # no SMS provider, honest
+        tid = r.json()["ticket"]["id"]
+        self.client.patch(f"/api/tickets/{tid}", headers=self.headers,
+                          json={"status": "solved"})
+        self.client.patch(f"/api/tickets/{tid}", headers=self.headers,
+                          json={"status": "open"})        # reopen also notifies
+        subjects = [s for _, s in self.sent]
+        self.assertTrue(any("solved" in s for s in subjects))
+        self.assertTrue(any("reopened" in s for s in subjects))
+        r = self.client.post(f"/api/notifications/{sms['id']}/retry",
+                             headers=self.headers, json={})
+        self.assertEqual(r.json()["notification"]["status"], "logged")
+
+    def test_test_delivery(self):
+        r = self.client.post("/api/notifications/test", headers=self.headers, json={})
+        self.assertEqual(r.status_code, 200)
+        statuses = {n["channel"]: n["status"] for n in r.json()["notifications"]}
+        self.assertEqual(statuses, {"email": "sent", "sms": "logged"})
+
+if __name__ == "__main__":
+    unittest.main()

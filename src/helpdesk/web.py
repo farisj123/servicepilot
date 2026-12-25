@@ -8,7 +8,8 @@ hashed), CSRF on every mutating request, rate limiting, validation,
 security headers, no secrets in code (.env.example / docs/SECURITY.md).
 """
 from __future__ import annotations
-import base64, binascii, os, time
+import base64, binascii, os, secrets, time
+from datetime import datetime, timezone
 from collections import defaultdict, deque
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -16,7 +17,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .auth import (DUMMY_HASH, new_token, normalise_email, normalise_phone,
-                   tokens_match, validate_signup, verify_password)
+                   tokens_match, validate_password, validate_signup,
+                   verify_password)
 from .assistant import answer as assistant_answer
 from .classifier import classify_ticket
 from .notify import Notifier
@@ -45,6 +47,12 @@ class SignupRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=254)
     password: str = Field(..., max_length=128)
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., max_length=254)
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(..., max_length=254)
+    code: str = Field(..., pattern=r"^\d{6}$")
+    new_password: str = Field(..., max_length=128)
 class TicketRequest(BaseModel):
     text: str = Field(..., min_length=3, max_length=2000)
 class BatchRequest(BaseModel):
@@ -64,10 +72,12 @@ class AttachmentRequest(BaseModel):
     content_type: str = Field(default="application/octet-stream", max_length=100)
     data_base64: str = Field(..., max_length=3_000_000)
 
-def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
+def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
+               brevo_sender=None):
     env = os.environ if env is None else env
     store = Store(db_path or env.get("HELPDESK_DB", "data/helpdesk.db"))
-    notifier = Notifier(store, email_sender=email_sender, sms_sender=sms_sender, env=env)
+    notifier = Notifier(store, email_sender=email_sender, sms_sender=sms_sender,
+                        env=env, brevo_sender=brevo_sender)
     secure = env.get("HELPDESK_SECURE_COOKIES", "0") == "1"
     admin_emails = {e.strip().lower() for e in env.get("HELPDESK_ADMIN_EMAILS", "").split(",") if e.strip()}
     limiter = RateLimiter(int(env.get("HELPDESK_RATE_LIMIT", "10")),
@@ -115,6 +125,7 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
     @app.get("/login", include_in_schema=False)
     @app.get("/signup", include_in_schema=False)
     @app.get("/dashboard", include_in_schema=False)
+    @app.get("/forgot-password", include_in_schema=False)
     def index(): return FileResponse(STATIC / "index.html")
 
     @app.get("/api/auth/csrf", tags=["auth"])
@@ -151,6 +162,48 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
         store.delete_session(request.cookies.get(SESSION_COOKIE))
         store.audit(user["id"], "login", user["email"])
         return start_session(response, user)
+
+    @app.post("/api/auth/forgot-password", tags=["auth"])
+    def forgot_password(req: ForgotPasswordRequest, request: Request):
+        require_csrf(request)
+        if not limiter.allow("forgot:" + key(request, req.email)):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        generic = ("If an account exists for this email, a 6-digit recovery "
+                   "code has been sent to the registered email. It expires "
+                   "in 30 minutes.")
+        user = store.user_by_email(req.email)
+        if not user:
+            return {"status": "ok", "message": generic, "delivery": "queued"}
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        store.create_password_reset(user["id"], code, minutes=30)
+        delivery = notifier.send_password_reset(user, code)
+        store.audit(user["id"], "password_reset_requested", delivery["status"])
+        return {"status": "ok", "message": generic,
+                "delivery": delivery["status"], "detail": delivery["detail"]}
+
+    @app.post("/api/auth/reset-password", tags=["auth"])
+    def reset_password(req: ResetPasswordRequest, request: Request):
+        require_csrf(request)
+        if not limiter.allow("reset:" + key(request, req.email)):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        errors = validate_password(req.new_password)
+        if errors: raise HTTPException(422, "; ".join(errors))
+        invalid = HTTPException(400, "Code is invalid or expired. Request a new code.")
+        user = store.user_by_email(req.email)
+        if not user: raise invalid
+        reset = store.latest_password_reset(user["id"])
+        if not reset: raise invalid
+        if datetime.fromisoformat(reset["expires_at"]) <= datetime.now(timezone.utc):
+            raise invalid
+        if reset["attempts"] >= 5: raise invalid
+        if not verify_password(req.code, reset["code_hash"]):
+            store.record_reset_attempt(reset["id"])
+            store.audit(user["id"], "password_reset_failed", "wrong code")
+            raise invalid
+        store.complete_password_reset(reset["id"], user["id"], req.new_password)
+        store.audit(user["id"], "password_reset_completed", "")
+        return {"status": "ok",
+                "message": "Password updated. Please sign in with your new password."}
 
     @app.post("/api/auth/logout", tags=["auth"])
     def logout(request: Request, response: Response):

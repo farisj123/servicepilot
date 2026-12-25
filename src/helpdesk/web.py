@@ -1,0 +1,254 @@
+"""Secure FastAPI web app: signup/login, roles, AI ticket triage, ticket
+history, dashboard stats, audit log, email/SMS notifications.
+
+Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
+Run: PYTHONPATH=src uvicorn helpdesk.web:app --reload
+Security: PBKDF2 hashing, HttpOnly SameSite session cookie (token stored
+hashed), CSRF on every mutating request, rate limiting, validation,
+security headers, no secrets in code (.env.example / docs/SECURITY.md).
+"""
+from __future__ import annotations
+import os, time
+from collections import defaultdict, deque
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from .auth import (DUMMY_HASH, new_token, normalise_email, normalise_phone,
+                   tokens_match, validate_signup, verify_password)
+from .assistant import answer as assistant_answer
+from .classifier import classify_ticket
+from .notify import Notifier
+from .store import SESSION_HOURS, Store
+
+STATIC = Path(__file__).parent / "static"
+VERSION = "1.1.0"
+SESSION_COOKIE, CSRF_COOKIE = "helpdesk_session", "helpdesk_csrf"
+
+class RateLimiter:
+    """Basic in-memory limiter; use a shared store in production."""
+    def __init__(self, limit=10, window_seconds=900):
+        self.limit, self.window = limit, window_seconds
+        self._hits = defaultdict(deque)
+    def allow(self, key):
+        now = time.monotonic(); hits = self._hits[key]
+        while hits and hits[0] <= now - self.window: hits.popleft()
+        if len(hits) >= self.limit: return False
+        hits.append(now); return True
+
+class SignupRequest(BaseModel):
+    name: str = Field(..., max_length=80)
+    email: str = Field(..., max_length=254)
+    phone: str = Field(default="", max_length=20)
+    password: str = Field(..., max_length=128)
+class LoginRequest(BaseModel):
+    email: str = Field(..., max_length=254)
+    password: str = Field(..., max_length=128)
+class TicketRequest(BaseModel):
+    text: str = Field(..., min_length=3, max_length=2000)
+class BatchRequest(BaseModel):
+    tickets: list[str] = Field(..., min_length=1, max_length=50)
+class StatusRequest(BaseModel):
+    status: str = Field(..., pattern="^(open|solved)$")
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=2, max_length=2000)
+    create_ticket: bool = False
+class RoleRequest(BaseModel):
+    role: str = Field(..., pattern="^(user|agent|admin)$")
+
+def create_app(db_path=None, email_sender=None, sms_sender=None, env=None):
+    env = os.environ if env is None else env
+    store = Store(db_path or env.get("HELPDESK_DB", "data/helpdesk.db"))
+    notifier = Notifier(store, email_sender=email_sender, sms_sender=sms_sender, env=env)
+    secure = env.get("HELPDESK_SECURE_COOKIES", "0") == "1"
+    admin_emails = {e.strip().lower() for e in env.get("HELPDESK_ADMIN_EMAILS", "").split(",") if e.strip()}
+    limiter = RateLimiter(int(env.get("HELPDESK_RATE_LIMIT", "10")),
+                          int(env.get("HELPDESK_RATE_WINDOW", "900")))
+    app = FastAPI(title="AI IT Helpdesk Assistant", version=VERSION,
+        description="Secure, explainable IT ticket triage with human oversight, by Faris Ali Javed.")
+    app.state.store = store
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        r = await call_next(request)
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["X-Frame-Options"] = "DENY"
+        r.headers["Referrer-Policy"] = "same-origin"
+        r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; "
+            "style-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'")
+        if request.url.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
+        return r
+
+    def require_csrf(request, session=None):
+        presented, cookie = request.headers.get("x-csrf-token"), request.cookies.get(CSRF_COOKIE)
+        if not presented or not cookie or presented != cookie:
+            raise HTTPException(403, "CSRF token missing or invalid.")
+        if session is not None and not tokens_match(presented, session["csrf_hash"]):
+            raise HTTPException(403, "CSRF token missing or invalid.")
+    def require_user(request):
+        found = store.session_user(request.cookies.get(SESSION_COOKIE))
+        if not found: raise HTTPException(401, "Please log in.")
+        return found
+    def key(request, email):
+        return f"{request.client.host if request.client else 'unknown'}:{normalise_email(email)}"
+    def start_session(response, user):
+        token, csrf = store.create_session(user["id"])
+        response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_HOURS*3600,
+                            httponly=True, samesite="lax", secure=secure, path="/")
+        response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_HOURS*3600,
+                            httponly=False, samesite="lax", secure=secure, path="/")
+        return {"user": {k: user.get(k, "") for k in ("id","name","email","phone","role")}}
+
+    @app.get("/api/health", tags=["system"])
+    def health(): return {"status": "ok", "service": "ai-it-helpdesk", "version": VERSION}
+    @app.get("/", include_in_schema=False)
+    @app.get("/login", include_in_schema=False)
+    @app.get("/signup", include_in_schema=False)
+    @app.get("/dashboard", include_in_schema=False)
+    def index(): return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/auth/csrf", tags=["auth"])
+    def csrf_token(response: Response):
+        token = new_token()
+        response.set_cookie(CSRF_COOKIE, token, max_age=3600, httponly=False,
+                            samesite="lax", secure=secure, path="/")
+        return {"csrf_token": token}
+
+    @app.post("/api/auth/signup", status_code=201, tags=["auth"])
+    def signup(req: SignupRequest, request: Request, response: Response):
+        require_csrf(request)
+        if not limiter.allow("signup:" + key(request, req.email)):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        errors = validate_signup(req.name, req.email, req.password, req.phone)
+        if errors: raise HTTPException(422, "; ".join(errors))
+        user = store.create_user(req.name, req.email, normalise_phone(req.phone), req.password)
+        if user is None: raise HTTPException(409, "An account with this email already exists.")
+        if normalise_email(req.email) in admin_emails:
+            store.set_role(user["id"], "admin"); user = store.get_user(user["id"])
+        store.audit(user["id"], "signup", user["email"])
+        return start_session(response, user)
+
+    @app.post("/api/auth/login", tags=["auth"])
+    def login(req: LoginRequest, request: Request, response: Response):
+        require_csrf(request)
+        if not limiter.allow("login:" + key(request, req.email)):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        user = store.user_by_email(req.email)
+        ok = verify_password(req.password, user["password_hash"] if user else DUMMY_HASH)
+        if not user or not ok:
+            store.audit(user["id"] if user else None, "login_failed", normalise_email(req.email))
+            raise HTTPException(401, "Invalid email or password.")
+        store.delete_session(request.cookies.get(SESSION_COOKIE))
+        store.audit(user["id"], "login", user["email"])
+        return start_session(response, user)
+
+    @app.post("/api/auth/logout", tags=["auth"])
+    def logout(request: Request, response: Response):
+        user, session = require_user(request); require_csrf(request, session)
+        store.delete_session(request.cookies.get(SESSION_COOKIE))
+        store.audit(user["id"], "logout", "")
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        response.delete_cookie(CSRF_COOKIE, path="/")
+        return {"status": "logged_out"}
+
+    @app.get("/api/auth/me", tags=["auth"])
+    def me(request: Request):
+        user, _ = require_user(request); return {"user": user}
+
+    @app.patch("/api/admin/users/{user_id}/role", tags=["admin"])
+    def set_role(user_id: int, req: RoleRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        if user.get("role") != "admin": raise HTTPException(403, "Admin only.")
+        if not store.get_user(user_id): raise HTTPException(404, "User not found.")
+        store.set_role(user_id, req.role)
+        store.audit(user["id"], "role_change", f"user {user_id} -> {req.role}")
+        return {"user": store.get_user(user_id)}
+
+    @app.get("/api/admin/audit", tags=["admin"])
+    def audit_log(request: Request):
+        user, _ = require_user(request)
+        if user.get("role") != "admin": raise HTTPException(403, "Admin only.")
+        return {"audit": store.list_audit()}
+
+    @app.get("/api/stats", tags=["tickets"])
+    def stats(request: Request):
+        user, _ = require_user(request); return store.stats(user)
+
+    @app.post("/api/tickets", status_code=201, tags=["tickets"])
+    def create_ticket(req: TicketRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        text = " ".join(req.text.split())
+        if len(text) < 3: raise HTTPException(422, "Describe the issue in a few words.")
+        try: result = classify_ticket(text).to_dict()
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+        ticket = store.create_ticket(user["id"], text, result)
+        store.audit(user["id"], "ticket_created", f"ticket {ticket['id']} {ticket['category']}")
+        return {"ticket": ticket, "notifications": notifier.notify_ticket(user, ticket, "created")}
+
+    @app.get("/api/tickets", tags=["tickets"])
+    def list_tickets(request: Request, q: str = "", status: str = "", category: str = ""):
+        user, _ = require_user(request)
+        return {"tickets": store.search_tickets(user, q[:100], status, category[:50])}
+
+    @app.get("/api/tickets/{ticket_id}", tags=["tickets"])
+    def get_ticket(ticket_id: int, request: Request):
+        user, _ = require_user(request)
+        ticket = (store.get_ticket_any(ticket_id) if user.get("role") in ("agent","admin")
+                  else store.get_ticket(user["id"], ticket_id))
+        if not ticket: raise HTTPException(404, "Ticket not found.")
+        return {"ticket": ticket}
+
+    @app.patch("/api/tickets/{ticket_id}", tags=["tickets"])
+    def update_ticket(ticket_id: int, req: StatusRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        staff = user.get("role") in ("agent", "admin")
+        before = store.get_ticket_any(ticket_id) if staff else store.get_ticket(user["id"], ticket_id)
+        if not before: raise HTTPException(404, "Ticket not found.")
+        ticket = (store.set_status_any(ticket_id, req.status) if staff
+                  else store.set_ticket_status(user["id"], ticket_id, req.status))
+        store.audit(user["id"], "ticket_status", f"ticket {ticket_id} -> {req.status}")
+        notifications = []
+        if req.status == "solved" and before["status"] != "solved":
+            owner = store.get_user(ticket["user_id"]) or user
+            notifications = notifier.notify_ticket(owner, ticket, "solved")
+        return {"ticket": ticket, "notifications": notifications}
+
+    @app.post("/api/assistant/chat", tags=["assistant"])
+    def assistant_chat(req: ChatRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        result = assistant_answer(req.message)
+        ticket, notifications = None, []
+        if req.create_ticket and result["classification"] and not result["refused"]:
+            text = " ".join(req.message.split())
+            ticket = store.create_ticket(user["id"], text, result["classification"])
+            store.audit(user["id"], "ticket_created_via_chat", f"ticket {ticket['id']}")
+            notifications = notifier.notify_ticket(user, ticket, "created")
+        return {**result, "ticket": ticket, "notifications": notifications}
+
+    @app.get("/api/notifications", tags=["tickets"])
+    def notifications(request: Request):
+        user, _ = require_user(request)
+        return {"notifications": store.list_notifications(user["id"])}
+
+    @app.post("/api/classify", tags=["triage"])
+    def classify(req: TicketRequest, request: Request):
+        _, session = require_user(request); require_csrf(request, session)
+        try: return classify_ticket(req.text).to_dict()
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/classify/batch", tags=["triage"])
+    def classify_batch(req: BatchRequest, request: Request):
+        _, session = require_user(request); require_csrf(request, session)
+        results = []
+        for text in req.tickets:
+            if len(text) > 2000:
+                results.append({"input": text[:100], "error": "Invalid ticket text."}); continue
+            try: results.append({"input": text, **classify_ticket(text).to_dict()})
+            except ValueError as exc: results.append({"input": text, "error": str(exc)})
+        return {"count": len(results), "results": results}
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+app = create_app()

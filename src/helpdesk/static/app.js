@@ -113,7 +113,7 @@ async function requestResetCode() {
       sent: "Code sent to your registered email. Check inbox and spam.",
       logged: "Code created, but email delivery is not configured on this server yet (logged in the app outbox). Please contact the admin if it does not arrive.",
       failed: "Code created, but email delivery failed. Please try again or contact the admin.",
-      queued: d.message,
+      queued: "If this email is registered on this live site, a code is on its way — check inbox and spam. If you never created an account here, please create account first, then use forgot password.",
     }[d.delivery] || d.message;
     showResetStep(email, delivery);
     $("resetCode").focus();
@@ -593,16 +593,11 @@ if ($("testDelivery")) $("testDelivery").onclick = async () => {
   } catch (e) { $("testDeliveryResult").textContent = e.message; }
 };
 
-if ($("loadDemo")) $("loadDemo").onclick = async () => {
-  const btn = $("loadDemo"); btn.disabled = true; btn.textContent = "Loading video…";
-  try {
-    const parts = await Promise.all([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].map(i =>
-      fetch(`/static/it-pilot-demo.part${String(i).padStart(2,'0')}.txt`).then(r => r.text())));
-    const b64 = parts.join("").replace(/\s/g, "");
-    const bin = atob(b64), bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const video = $("demoVideo");
-    video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
-    await video.play(); btn.textContent = "▶ Playing demo video";
-  } catch { btn.disabled = false; btn.textContent = "▶ Play demo video (try LinkedIn link)"; }
+if ($("loadDemo")) $("loadDemo").onclick = () => {
+  const btn = $("loadDemo"), video = $("demoVideo");
+  // Direct play inside the tap (iPhone Safari requires the user gesture);
+  // the MP4 is served from /demo-video.mp4 with Range support.
+  const p = video.play();
+  if (p) p.then(() => { btn.textContent = "▶ Playing demo video"; })
+    .catch(() => { btn.textContent = "▶ Tap the video to play"; video.focus(); });
 };

@@ -72,7 +72,7 @@
     </section>
     <section class="card reveal" aria-labelledby="demoTitle">
       <h2 id="demoTitle">See IT Pilot in action</h2>
-      <video id="demoVideo" controls preload="none" playsinline style="width:100%;border-radius:14px" aria-label="IT Pilot demo presentation video"></video>
+      <video id="demoVideo" controls preload="metadata" playsinline webkit-playsinline src="/demo-video.mp4" style="width:100%;border-radius:14px;background:#061840" aria-label="IT Pilot demo presentation video"></video>
       <div class="row"><button class="btn primary" type="button" id="loadDemo">▶ Play demo video</button>
       <a class="btn ghost" href="https://www.linkedin.com/feed/update/urn:li:activity:7542354540491255808/" target="_blank" rel="noopener">Watch on LinkedIn</a></div>
       <p class="hint">44-second demo presentation with voice: secure tickets, smart triage, assistant, statistics and email/phone updates.</p>
@@ -133,6 +133,7 @@
       <svg class="logo lg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
       <h1>Forgot password</h1>
       <p>Enter your registered email and we will send a 6-digit recovery code automatically by email. The code expires in 30 minutes.</p>
+      <p class="hint">Use the same email you created your account with on this live site. If you have not created an account here yet, please <button class="linklike" type="button" data-nav="signup">create account first</button> — a code can only be sent to a registered account. Check inbox and spam.</p>
       <form id="forgotForm" novalidate>
         <label>Registered email <input id="forgotEmail" name="email" type="email" autocomplete="email" required></label>
         <button class="btn primary wide" type="submit" id="forgotSend">Send recovery code</button>

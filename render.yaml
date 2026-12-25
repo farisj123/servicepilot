@@ -10,3 +10,9 @@ services:
         value: 3.12.7
       - key: HELPDESK_SECURE_COOKIES
         value: "1"
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        value: farisjaved31@gmail.com
+      - key: BREVO_SENDER_NAME
+        value: IT Pilot

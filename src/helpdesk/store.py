@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS password_resets(
   code_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, used_at TEXT,
   created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_messages(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL CHECK(role IN ('user','assistant')), text TEXT NOT NULL,
+  created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachments(
   id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
   user_id INTEGER NOT NULL REFERENCES users(id),
@@ -364,3 +368,32 @@ class Store:
                 " solved_at=CASE WHEN ?='solved' THEN ? ELSE NULL END WHERE id=?",
                 (status, now, status, now, ticket_id))
         return self.get_ticket_any(ticket_id) if cur.rowcount else None
+
+    # --- assistant chat history / live queue / notification retry ---------
+    def add_chat_message(self, user_id, role, text):
+        with self._lock, self._conn:
+            cur=self._conn.execute("INSERT INTO chat_messages(user_id,role,text,created_at) VALUES(?,?,?,?)",
+                (user_id,role,text[:4000],_now().isoformat()))
+        row=self._conn.execute("SELECT * FROM chat_messages WHERE id=?",(cur.lastrowid,)).fetchone()
+        return dict(row)
+    def list_chat_messages(self, user_id, limit=100):
+        rows=self._conn.execute("SELECT * FROM chat_messages WHERE user_id=? ORDER BY id DESC LIMIT ?",(user_id,limit)).fetchall()
+        return [dict(r) for r in reversed(rows)]
+    def queue_status(self):
+        def one(sql): return self._conn.execute(sql).fetchone()[0]
+        recent=self._conn.execute("SELECT category,priority,status,created_at FROM tickets ORDER BY id DESC LIMIT 5").fetchall()
+        notif={r[0]:r[1] for r in self._conn.execute("SELECT status,COUNT(*) FROM notifications GROUP BY status")}
+        return {"total_tickets":one("SELECT COUNT(*) FROM tickets"),
+          "open":one("SELECT COUNT(*) FROM tickets WHERE status='open'"),
+          "solved":one("SELECT COUNT(*) FROM tickets WHERE status='solved'"),
+          "urgent":one("SELECT COUNT(*) FROM tickets WHERE status='open' AND priority IN ('High','Critical')"),
+          "total_users":self.count_users(),
+          "notifications":{"queued":notif.get("queued",0),"sent":notif.get("sent",0),"failed":notif.get("failed",0),"logged":notif.get("logged",0)},
+          "recent_tickets":[dict(r) for r in recent]}
+    def get_notification(self, nid):
+        row=self._conn.execute("SELECT * FROM notifications WHERE id=?",(nid,)).fetchone()
+        return dict(row) if row else None
+    def update_notification(self, nid, status, detail):
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE notifications SET status=?,detail=? WHERE id=?",(status,detail[:300],nid))
+        return self.get_notification(nid)

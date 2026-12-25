@@ -596,7 +596,9 @@ if ($("testDelivery")) $("testDelivery").onclick = async () => {
 if ($("loadDemo")) $("loadDemo").onclick = async () => {
   const btn = $("loadDemo"); btn.disabled = true; btn.textContent = "Loading video…";
   try {
-    const b64 = (await (await fetch("/static/it-pilot-demo.b64.txt")).text()).replace(/\s/g, "");
+    const parts = await Promise.all([0,1,2,3,4,5,6,7,8].map(i =>
+      fetch(`/static/it-pilot-demo.part0${i}.txt`).then(r => r.text())));
+    const b64 = parts.join("").replace(/\s/g, "");
     const bin = atob(b64), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const video = $("demoVideo");

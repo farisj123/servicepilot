@@ -293,7 +293,7 @@
       <section class="page hidden" data-page="updates">
         <h1>Updates</h1>
         <section class="card">
-          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone texts are logged here until an SMS provider is configured — never shown as sent unless delivered.</p>
+          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone texts are sent via The SMS Works API when configured — never shown as sent unless delivered.</p>
           <div class="stats" id="updateCounts"></div>
           <div class="row"><button class="btn ghost" type="button" id="testDelivery">Send test email &amp; text</button>
           <span id="testDeliveryResult" class="hint" aria-live="polite"></span></div>
@@ -327,7 +327,7 @@
       <section class="page hidden" data-page="admin">
         <h1>Admin</h1>
         <section class="card"><h2>All tickets</h2>
-          <p class="hint">Agents and admin see every ticket. Changing status notifies the ticket owner by email (Brevo) and phone (logged until an SMS provider is configured).</p>
+          <p class="hint">Agents and admin see every ticket. Changing status notifies the ticket owner by email (Brevo) and phone (The SMS Works API when configured).</p>
           <div id="adminTickets" class="tickets"></div></section>
         <section class="card"><h2>Users and roles</h2><div id="adminUsers"></div></section>
         <section class="card"><h2>Audit log</h2><div id="auditLog" class="mini-list"></div></section>

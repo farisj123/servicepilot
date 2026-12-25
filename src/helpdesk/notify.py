@@ -1,4 +1,4 @@
-"""Email (Brevo API / SMTP) and SMS (Twilio) notifications, env only.
+"""Email (Brevo API / SMTP) and SMS (The SMS Works / Twilio) notifications, env only.
 
 Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
 
@@ -49,6 +49,34 @@ def send_brevo_email(to: str, subject: str, body: str, env=os.environ) -> None:
 
 def smtp_configured(env=os.environ) -> bool:
     return bool(env.get("SMTP_HOST") and env.get("SMTP_FROM"))
+
+
+def sms_works_configured(env=os.environ) -> bool:
+    return bool(env.get("SMS_WORKS_API_KEY"))
+
+
+def send_sms_works(to: str, body: str, env=os.environ) -> None:
+    """The SMS Works API: POST /v1/message/send, JWT in Authorization header.
+
+    Env: SMS_WORKS_API_KEY (JWT from account API Key tab, secret),
+    SMS_WORKS_SENDER (default ITPilot, max 11 chars).
+    Destination sent as digits only, e.g. 447777777777.
+    """
+    destination = "".join(ch for ch in to if ch.isdigit())
+    payload = {"sender": (env.get("SMS_WORKS_SENDER") or "ITPilot")[:11],
+               "destination": destination, "content": body}
+    req = urllib.request.Request(
+        "https://api.thesmsworks.co.uk/v1/message/send",
+        data=json.dumps(payload).encode(), method="POST",
+        headers={"Authorization": env["SMS_WORKS_API_KEY"],
+                 "Content-Type": "application/json",
+                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        resp.read()
+
+
+def sms_configured(env=os.environ) -> bool:
+    return sms_works_configured(env) or twilio_configured(env)
 
 
 def twilio_configured(env=os.environ) -> bool:
@@ -129,7 +157,35 @@ class Notifier:
             "Password recovery code requested. The code was sent to your "
             "registered email if delivery is configured; it is not stored here.",
             status, detail)
-        return {"status": status, "detail": detail, "notification_id": row["id"]}
+        result = {"status": status, "detail": detail, "notification_id": row["id"]}
+        if user.get("phone"):
+            sms_body = (f"IT Pilot recovery code: {code}. "
+                        "Expires in 30 minutes. Do not share it.")
+            if self.sms_sender is None and not sms_configured(self.env):
+                sms_status = "logged"
+                sms_detail = "SMS not configured; code not texted, logged in app outbox"
+            else:
+                try:
+                    if self.sms_sender is not None:
+                        self.sms_sender(user["phone"], sms_body)
+                    elif sms_works_configured(self.env):
+                        send_sms_works(user["phone"], sms_body, self.env)
+                    else:
+                        send_sms(user["phone"], sms_body, self.env)
+                    sms_status = "sent"
+                    sms_detail = ("Sent via The SMS Works API"
+                                  if sms_works_configured(self.env) else "Sent via Twilio")
+                except Exception as exc:
+                    sms_status = "failed"
+                    sms_detail = f"SMS delivery failed: {type(exc).__name__}"[:300]
+            sms_row = self.store.add_notification(
+                user["id"], None, "sms", user["phone"], subject,
+                "Password recovery code requested. The code was texted to your "
+                "registered phone if SMS delivery is configured; it is not stored here.",
+                sms_status, sms_detail)
+            result.update({"sms_status": sms_status, "sms_detail": sms_detail,
+                           "sms_notification_id": sms_row["id"]})
+        return result
 
     def notify_ticket(self, user: dict, ticket: dict, event: str) -> list[dict]:
         """event: 'created' or 'solved'."""
@@ -145,7 +201,7 @@ class Notifier:
         )
         results = [self._dispatch(user, ticket, "email", user["email"], subject, body)]
         if user.get("phone"):
-            sms_body = (f"AI IT Helpdesk: ticket #{ticket['id']} {event}. "
+            sms_body = (f"IT Pilot: ticket #{ticket['id']} {event}. "
                         f"{ticket['category']}/{ticket['priority']}, status {ticket['status']}.")
             results.append(self._dispatch(user, ticket, "sms", user["phone"], subject, sms_body))
         return results
@@ -154,7 +210,7 @@ class Notifier:
         sender = self.email_sender if channel == "email" else self.sms_sender
         configured = ((smtp_configured(self.env) or brevo_configured(self.env)
                        or self.brevo_sender is not None) if channel == "email"
-                      else twilio_configured(self.env))
+                      else sms_configured(self.env))
         if sender is None and not configured:
             status, detail = "logged", f"{channel} not configured; shown in app outbox"
             log.info("notification logged channel=%s ticket=%s", channel, ticket["id"])
@@ -169,9 +225,14 @@ class Notifier:
                     send_brevo_email(destination, subject, body, self.env)
                 elif channel == "email":
                     send_email(destination, subject, body, self.env)
+                elif sms_works_configured(self.env):
+                    send_sms_works(destination, body, self.env)
                 else:
                     send_sms(destination, body, self.env)
-                status, detail = "sent", ("Sent via Brevo API" if channel=="email" and (brevo_configured(self.env) or self.brevo_sender is not None) else "")
+                status = "sent"
+                detail = ("Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None)
+                          else "Sent via The SMS Works API" if channel == "sms" and sms_works_configured(self.env)
+                          else "Sent via Twilio" if channel == "sms" else "")
             except Exception as exc:  # never fail the ticket because of notify
                 status, detail = "failed", f"{type(exc).__name__}: {exc}"[:300]
                 log.warning("notification failed channel=%s ticket=%s", channel, ticket["id"])
@@ -189,7 +250,7 @@ class Notifier:
         sender = self.email_sender if channel == "email" else self.sms_sender
         configured = ((smtp_configured(self.env) or brevo_configured(self.env)
                        or self.brevo_sender is not None) if channel == "email"
-                      else twilio_configured(self.env))
+                      else sms_configured(self.env))
         if sender is None and not configured:
             return self.store.update_notification(row["id"], "logged",
                 f"{channel} not configured; shown in app outbox")
@@ -202,10 +263,14 @@ class Notifier:
                 send_brevo_email(destination, subject, body, self.env)
             elif channel == "email":
                 send_email(destination, subject, body, self.env)
+            elif sms_works_configured(self.env):
+                send_sms_works(destination, body, self.env)
             else:
                 send_sms(destination, body, self.env)
             return self.store.update_notification(row["id"], "sent",
-                "Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None) else "")
+                "Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None)
+                else "Sent via The SMS Works API" if channel == "sms" and sms_works_configured(self.env)
+                else "Sent via Twilio" if channel == "sms" else "")
         except Exception as exc:
             return self.store.update_notification(row["id"], "failed", f"{type(exc).__name__}: {exc}")
 

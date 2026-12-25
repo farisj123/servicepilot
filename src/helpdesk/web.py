@@ -94,7 +94,7 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         r.headers["Referrer-Policy"] = "same-origin"
         r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; "
             "style-src 'self'; img-src 'self' data:; "
-            "connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com; "
+            "media-src 'self'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com; "
             "base-uri 'none'; frame-ancestors 'none'")
         if request.url.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
         return r
@@ -127,6 +127,17 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.get("/dashboard", include_in_schema=False)
     @app.get("/forgot-password", include_in_schema=False)
     def index(): return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/queue", tags=["system"])
+    def queue():
+        return store.queue_status()
+
+    @app.post("/api/auth/check-email", tags=["auth"])
+    def check_email(req: ForgotPasswordRequest, request: Request):
+        require_csrf(request)
+        if not limiter.allow("checkemail:" + key(request, req.email)):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        return {"registered": store.user_by_email(req.email) is not None}
 
     @app.get("/api/auth/csrf", tags=["auth"])
     def csrf_token(response: Response):
@@ -278,9 +289,10 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                   else store.set_ticket_status(user["id"], ticket_id, req.status))
         store.audit(user["id"], "ticket_status", f"ticket {ticket_id} -> {req.status}")
         notifications = []
-        if req.status == "solved" and before["status"] != "solved":
+        if before["status"] != req.status:
             owner = store.get_user(ticket["user_id"]) or user
-            notifications = notifier.notify_ticket(owner, ticket, "solved")
+            event = "solved" if req.status == "solved" else "reopened"
+            notifications = notifier.notify_ticket(owner, ticket, event)
         return {"ticket": ticket, "notifications": notifications}
 
     @app.get("/api/reviews", tags=["reviews"])
@@ -337,7 +349,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.post("/api/assistant/chat", tags=["assistant"])
     def assistant_chat(req: ChatRequest, request: Request):
         user, session = require_user(request); require_csrf(request, session)
+        store.add_chat_message(user["id"], "user", req.message)
         result = assistant_answer(req.message)
+        store.add_chat_message(user["id"], "assistant", result["reply"])
         ticket, notifications = None, []
         if req.create_ticket and result["classification"] and not result["refused"]:
             text = " ".join(req.message.split())
@@ -345,6 +359,35 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
             store.audit(user["id"], "ticket_created_via_chat", f"ticket {ticket['id']}")
             notifications = notifier.notify_ticket(user, ticket, "created")
         return {**result, "ticket": ticket, "notifications": notifications}
+
+    @app.post("/api/assistant/public-chat", tags=["assistant"])
+    def assistant_public_chat(req: ChatRequest, request: Request):
+        require_csrf(request)
+        if not limiter.allow("publicchat:" + (request.client.host if request.client else "unknown")):
+            raise HTTPException(429, "Too many attempts. Try again later.")
+        return assistant_answer(req.message)
+
+    @app.get("/api/assistant/history", tags=["assistant"])
+    def assistant_history(request: Request):
+        user, _ = require_user(request)
+        return {"messages": store.list_chat_messages(user["id"])}
+
+    @app.post("/api/notifications/{notification_id}/retry", tags=["tickets"])
+    def retry_notification(notification_id: int, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        row = store.get_notification(notification_id)
+        if not row or (row["user_id"] != user["id"] and user.get("role") not in ("agent","admin")):
+            raise HTTPException(404, "Update not found.")
+        updated = notifier.retry_notification(row)
+        store.audit(user["id"], "notification_retry", f"{notification_id} -> {updated['status']}")
+        return {"notification": updated}
+
+    @app.post("/api/notifications/test", tags=["tickets"])
+    def test_delivery(request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        results = notifier.test_delivery(user)
+        store.audit(user["id"], "test_delivery", ",".join(r["status"] for r in results))
+        return {"notifications": results}
 
     @app.get("/api/notifications", tags=["tickets"])
     def notifications(request: Request):

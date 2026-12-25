@@ -46,6 +46,14 @@ PYTHONPATH=src uvicorn helpdesk.web:app --reload
 # API docs: http://127.0.0.1:8000/docs
 ```
 
+**Persistent data:** set `DATABASE_URL` to a Postgres connection string
+(e.g. a free Neon database) and all data — registered users, sessions,
+tickets, attachments, reviews, chat history, notifications, password
+resets and the audit log — is stored in Postgres and survives redeploys
+and restarts. Without it, a local SQLite file is used (fine for demos;
+ephemeral on free hosts such as Render). `GET /api/health` reports
+`database` and `persistent`. Never commit a real `DATABASE_URL`.
+
 Without SMTP/Twilio configured, notifications are logged to the in-app
 outbox shown on the dashboard — the demo works with zero configuration.
 See [docs/SECURITY.md](docs/SECURITY.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

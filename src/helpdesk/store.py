@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS notifications(
   destination TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
   status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reviews(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+  text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attachments(
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  filename TEXT NOT NULL, content_type TEXT NOT NULL,
+  size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
 """
 
 
@@ -85,6 +94,15 @@ class Store:
             "SELECT id,name,email,phone,role,created_at FROM users WHERE id=?", (user_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def count_users(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+    def list_users(self, limit: int = 200) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT id,name,email,phone,role,created_at FROM users ORDER BY id LIMIT ?",
+            (limit,)).fetchall()
+        return [dict(r) for r in rows]
 
     def user_by_email(self, email: str) -> dict | None:
         row = self._conn.execute(
@@ -176,6 +194,46 @@ class Store:
         d["priority_reasons"] = json.loads(d["priority_reasons"])
         d["route_to_human"] = bool(d["route_to_human"])
         return d
+
+    # --- reviews and ticket attachments ------------------------------------
+    def add_review(self, user_id, rating, text):
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO reviews(user_id,rating,text,created_at) VALUES(?,?,?,?)",
+                (user_id, rating, text[:1000], _now().isoformat()))
+            rid = cur.lastrowid
+        return self.list_reviews(limit=1)[0] if rid else None
+
+    def list_reviews(self, limit=50):
+        rows = self._conn.execute(
+            "SELECT r.id,r.rating,r.text,r.created_at,u.name AS author"
+            " FROM reviews r JOIN users u ON u.id=r.user_id"
+            " ORDER BY r.id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_attachment(self, ticket_id, user_id, filename, content_type, data: bytes):
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO attachments(ticket_id,user_id,filename,content_type,size,data,created_at)"
+                " VALUES(?,?,?,?,?,?,?)",
+                (ticket_id, user_id, filename[:200], content_type[:100],
+                 len(data), data, _now().isoformat()))
+            aid = cur.lastrowid
+        row = self._conn.execute(
+            "SELECT id,ticket_id,filename,content_type,size,created_at"
+            " FROM attachments WHERE id=?", (aid,)).fetchone()
+        return dict(row)
+
+    def list_attachments(self, ticket_id):
+        rows = self._conn.execute(
+            "SELECT id,ticket_id,filename,content_type,size,created_at"
+            " FROM attachments WHERE ticket_id=? ORDER BY id", (ticket_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_attachment(self, attachment_id):
+        row = self._conn.execute(
+            "SELECT * FROM attachments WHERE id=?", (attachment_id,)).fetchone()
+        return dict(row) if row else None
 
     # --- notifications outbox ---------------------------------------------
     def add_notification(self, user_id, ticket_id, channel, destination,

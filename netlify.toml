@@ -1,0 +1,29 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# The front end is plain HTML/CSS/JS, so there is no build command: the files
+# are published as they are. The FastAPI backend (src/helpdesk/web.py) does not
+# run on Netlify, so nothing here answers /api/* or /docs.
+[build]
+  publish = "src/helpdesk/static"
+
+# index.html loads its assets from /static/, the path FastAPI mounts them on.
+[[redirects]]
+  from = "/static/*"
+  to = "/:splat"
+  status = 200
+
+# FastAPI serves index.html on these paths too (see index() in web.py).
+[[redirects]]
+  from = "/login"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/signup"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/dashboard"
+  to = "/index.html"
+  status = 200

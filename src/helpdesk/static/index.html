@@ -108,11 +108,27 @@
 
   <section class="page hidden" data-page="forgot">
     <div class="auth-wrap"><div class="card auth-card reveal">
+      <svg class="logo lg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
       <h1>Forgot password</h1>
-      <p>Password recovery codes are sent automatically to your registered email and phone in the full IT Pilot service. On this live code version, recovery is handled by the admin so your account stays secure.</p>
-      <p>Contact the admin, <strong>Faris Ali Javed</strong>, at
-      <a href="mailto:farisjaved31@gmail.com">farisjaved31@gmail.com</a> from your registered email and your password will be reset for you.</p>
-      <button class="btn primary wide" type="button" data-nav="signin">Back to sign in</button>
+      <p>Enter your registered email and we will send a 6-digit recovery code automatically by email. The code expires in 30 minutes.</p>
+      <form id="forgotForm" novalidate>
+        <label>Registered email <input id="forgotEmail" name="email" type="email" autocomplete="email" required></label>
+        <button class="btn primary wide" type="submit" id="forgotSend">Send recovery code</button>
+      </form>
+      <p id="forgotStatus" class="hint" aria-live="polite"></p>
+      <div id="resetStep" class="hidden">
+        <h2>Enter your code</h2>
+        <p class="hint">Check your inbox and spam folder. This page stays here while you get the code.</p>
+        <form id="resetForm" novalidate>
+          <label>6-digit code <input id="resetCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <label>New password <input id="resetPassword" name="new_password" type="password" autocomplete="new-password" required aria-describedby="resetPwHint"></label>
+          <p id="resetPwHint" class="hint">10+ characters with upper, lower case and a number.</p>
+          <button class="btn primary wide" type="submit">Reset password</button>
+        </form>
+        <p class="hint">No code yet? <button class="linklike" type="button" id="forgotResend">Send a new code</button></p>
+      </div>
+      <p id="forgotError" class="error" role="alert"></p>
+      <button class="btn wide" type="button" data-nav="signin">Back to sign in</button>
     </div></div>
   </section>
 

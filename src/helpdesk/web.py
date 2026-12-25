@@ -260,7 +260,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         delivery = notifier.send_password_reset(user, code)
         store.audit(user["id"], "password_reset_requested", delivery["status"])
         return {"status": "ok", "message": generic,
-                "delivery": delivery["status"], "detail": delivery["detail"]}
+                "delivery": delivery["status"], "detail": delivery["detail"],
+                "sms_delivery": delivery.get("sms_status"),
+                "sms_detail": delivery.get("sms_detail")}
 
     @app.post("/api/auth/reset-password", tags=["auth"])
     def reset_password(req: ResetPasswordRequest, request: Request):

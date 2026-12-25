@@ -592,3 +592,15 @@ if ($("testDelivery")) $("testDelivery").onclick = async () => {
     loadNotifications();
   } catch (e) { $("testDeliveryResult").textContent = e.message; }
 };
+
+if ($("loadDemo")) $("loadDemo").onclick = async () => {
+  const btn = $("loadDemo"); btn.disabled = true; btn.textContent = "Loading video…";
+  try {
+    const b64 = (await (await fetch("/static/it-pilot-demo.b64.txt")).text()).replace(/\s/g, "");
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const video = $("demoVideo");
+    video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+    await video.play(); btn.textContent = "▶ Playing demo video";
+  } catch { btn.disabled = false; btn.textContent = "▶ Play demo video (try LinkedIn link)"; }
+};

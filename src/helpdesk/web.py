@@ -8,7 +8,7 @@ hashed), CSRF on every mutating request, rate limiting, validation,
 security headers, no secrets in code (.env.example / docs/SECURITY.md).
 """
 from __future__ import annotations
-import base64, binascii, os, secrets, time
+import base64, binascii, os, re, secrets, time
 from datetime import datetime, timezone
 from collections import defaultdict, deque
 from pathlib import Path
@@ -127,6 +127,41 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.get("/dashboard", include_in_schema=False)
     @app.get("/forgot-password", include_in_schema=False)
     def index(): return FileResponse(STATIC / "index.html")
+
+    _demo_cache = {}
+    def _demo_bytes():
+        if "data" not in _demo_cache:
+            parts = sorted(STATIC.glob("it-pilot-demo.part*.txt"))
+            if parts:
+                b64 = "".join(f.read_text() for f in parts)
+                _demo_cache["data"] = base64.b64decode(re.sub(r"\s", "", b64))
+            else:
+                _demo_cache["data"] = (STATIC / "it-pilot-demo.mp4").read_bytes()
+        return _demo_cache["data"]
+
+    @app.get("/demo-video.mp4", include_in_schema=False)
+    def demo_video(request: Request):
+        """Serve the demo as a real MP4 (iPhone Safari needs Range + MIME,
+        blob URLs are blocked by CSP and lose the tap gesture)."""
+        data = _demo_bytes(); total = len(data)
+        headers = {"Accept-Ranges": "bytes",
+                   "Cache-Control": "public, max-age=86400"}
+        rng = request.headers.get("range", "")
+        m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else total - 1
+            else:  # suffix range
+                start = max(0, total - int(m.group(2))); end = total - 1
+            if start > end or start >= total:
+                return Response(status_code=416, headers={
+                    "Content-Range": f"bytes */{total}"})
+            end = min(end, total - 1)
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            return Response(content=data[start:end + 1], status_code=206,
+                            media_type="video/mp4", headers=headers)
+        return Response(content=data, media_type="video/mp4", headers=headers)
 
     @app.get("/api/queue", tags=["system"])
     def queue():

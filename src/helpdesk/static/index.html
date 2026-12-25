@@ -64,6 +64,26 @@
       <article class="card reveal"><h3>⭐ Google reviews</h3><p>IT Pilot does not have a Google listing yet, so no rating is shown here. Real reviews only — nothing invented.</p></article>
       <article class="card reveal"><h3>⭐ Trustpilot reviews</h3><p>IT Pilot does not have a Trustpilot profile yet, so no rating is shown here. Registered users can leave a real review inside IT Pilot.</p></article>
     </div>
+    <section class="card reveal" aria-labelledby="queueTitle">
+      <div class="row spread"><h2 id="queueTitle">Live queue status</h2><span class="hint" id="queueUpdated" aria-live="polite"></span></div>
+      <div class="stats" id="queueStats"></div>
+      <div id="queueRecent" class="mini-list"></div>
+      <p class="hint">Real counts from the live database, refreshed every 5 seconds. Recent tickets are anonymised.</p>
+    </section>
+    <section class="card reveal" aria-labelledby="demoTitle">
+      <h2 id="demoTitle">See IT Pilot in action</h2>
+      <video controls preload="none" playsinline style="width:100%;border-radius:14px" aria-label="IT Pilot demo presentation video">
+        <source src="/static/it-pilot-demo.mp4" type="video/mp4">
+      </video>
+      <p class="hint">44-second demo presentation with voice: secure tickets, smart triage, assistant, statistics and email/phone updates.</p>
+    </section>
+    <section class="card reveal" aria-labelledby="pubAssistantTitle">
+      <h2 id="pubAssistantTitle">Ask the IT Pilot assistant</h2>
+      <p class="hint">No account needed for a quick answer. Create an account to raise and track a ticket.</p>
+      <div id="pubChatLog" class="chat" aria-live="polite"></div>
+      <div class="row"><input id="pubChatInput" type="text" maxlength="2000" placeholder="e.g. Outlook will not open" aria-label="Ask the assistant">
+      <button id="pubChatSend" class="btn primary" type="button">Ask</button></div>
+    </section>
     <section class="card weather-card reveal" aria-labelledby="weatherTitlePub">
       <h2 id="weatherTitlePub">Weather update</h2>
       <div class="weather" data-weather></div>
@@ -94,7 +114,9 @@
       <h1>Create your account</h1>
       <form id="signupForm" novalidate>
         <label>Full name <input name="name" autocomplete="name" required minlength="2" maxlength="80"></label>
-        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Email <input id="signupEmail" name="email" type="email" autocomplete="email" required></label>
+        <div class="row"><button class="btn ghost" type="button" id="checkEmail">Check if this email is already registered</button></div>
+        <p id="checkEmailResult" class="hint" aria-live="polite"></p>
         <label>Phone for updates (optional, international)
           <input name="phone" type="tel" autocomplete="tel" placeholder="+447700900123"></label>
         <label>Password <input name="password" type="password" autocomplete="new-password" required aria-describedby="pwHint"></label>
@@ -166,6 +188,7 @@
         <button type="button" data-page-btn="users">👥 Registered users</button>
         <button type="button" data-page-btn="profile">👤 Profile &amp; security</button>
         <button type="button" data-page-btn="contact-app">📇 Contact us</button>
+        <button type="button" data-page-btn="admin" id="adminNav" class="hidden">🛠 Admin</button>
       </nav>
       <p class="security-badge side">🛡 Security level: Strong</p>
     </aside>
@@ -266,7 +289,10 @@
       <section class="page hidden" data-page="updates">
         <h1>Updates</h1>
         <section class="card">
-          <p class="hint">Email and phone updates for your tickets. Sent when a provider is configured; otherwise logged here in your outbox.</p>
+          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone texts are logged here until an SMS provider is configured — never shown as sent unless delivered.</p>
+          <div class="stats" id="updateCounts"></div>
+          <div class="row"><button class="btn ghost" type="button" id="testDelivery">Send test email &amp; text</button>
+          <span id="testDeliveryResult" class="hint" aria-live="polite"></span></div>
           <div id="notifications" class="notifications"></div>
         </section>
       </section>
@@ -294,6 +320,14 @@
         </section>
       </section>
 
+      <section class="page hidden" data-page="admin">
+        <h1>Admin</h1>
+        <section class="card"><h2>All tickets</h2>
+          <p class="hint">Agents and admin see every ticket. Changing status notifies the ticket owner by email (Brevo) and phone (logged until an SMS provider is configured).</p>
+          <div id="adminTickets" class="tickets"></div></section>
+        <section class="card"><h2>Users and roles</h2><div id="adminUsers"></div></section>
+        <section class="card"><h2>Audit log</h2><div id="auditLog" class="mini-list"></div></section>
+      </section>
       <section class="page hidden" data-page="contact-app">
         <h1>Contact us</h1>
         <section class="card">

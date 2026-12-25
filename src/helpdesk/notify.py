@@ -1,4 +1,4 @@
-"""Email (Brevo API / SMTP) and SMS (The SMS Works / Twilio) notifications, env only.
+"""Email (Brevo), WhatsApp (Meta Cloud API) and SMS notifications, env only.
 
 Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
 
@@ -51,6 +51,75 @@ def smtp_configured(env=os.environ) -> bool:
     return bool(env.get("SMTP_HOST") and env.get("SMTP_FROM"))
 
 
+def whatsapp_configured(env=os.environ) -> bool:
+    return bool(env.get("WHATSAPP_TOKEN") and env.get("WHATSAPP_PHONE_NUMBER_ID"))
+
+
+def send_whatsapp(to: str, body: str, env=os.environ) -> None:
+    """Meta WhatsApp Business Cloud API.
+
+    Env: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID (secrets, host only),
+    optional WHATSAPP_TEMPLATE_NAME / WHATSAPP_TEMPLATE_LANG (default en_GB).
+    Without a template a free-form text is sent (only works inside the
+    24-hour customer service window); with a template, the message text is
+    passed as the template's single body parameter. Note: WhatsApp is not
+    unlimited - Meta includes 1,000 free service conversations/month, then
+    utility/authentication template messages are charged per message.
+    """
+    destination = "".join(ch for ch in to if ch.isdigit())
+    payload = {"messaging_product": "whatsapp", "recipient_type": "individual",
+               "to": destination}
+    template = env.get("WHATSAPP_TEMPLATE_NAME")
+    if template:
+        payload["type"] = "template"
+        payload["template"] = {
+            "name": template,
+            "language": {"code": env.get("WHATSAPP_TEMPLATE_LANG") or "en_GB"},
+            "components": [{"type": "body", "parameters": [
+                {"type": "text", "text": body}]}]}
+    else:
+        payload["type"] = "text"
+        payload["text"] = {"preview_url": False, "body": body}
+    version = env.get("META_GRAPH_VERSION") or "v21.0"
+    req = urllib.request.Request(
+        f"https://graph.facebook.com/{version}/"
+        f"{env['WHATSAPP_PHONE_NUMBER_ID']}/messages",
+        data=json.dumps(payload).encode(), method="POST",
+        headers={"Authorization": f"Bearer {env['WHATSAPP_TOKEN']}",
+                 "Content-Type": "application/json",
+                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        resp.read()
+
+
+def meta_status(env=os.environ) -> dict:
+    """Honest Meta integration status from env presence only (no fake checks)."""
+    def st(configured, note):
+        return {"configured": bool(configured),
+                "status": "configured" if configured else "not configured",
+                "note": note}
+    return {
+        "whatsapp_business_cloud_api": st(
+            whatsapp_configured(env),
+            "Phone ticket/recovery updates via WhatsApp when configured. "
+            "Meta: 1,000 free service conversations/month, then utility/"
+            "authentication templates are charged per message (UK ~1.59p) - "
+            "not unlimited."),
+        "meta_graph_api": st(bool(env.get("META_ACCESS_TOKEN")),
+                             "Graph API access token for Meta app features."),
+        "facebook_page": st(bool(env.get("META_PAGE_ID") and env.get("META_ACCESS_TOKEN")),
+                            "Facebook Page integration (needs page id + token)."),
+        "instagram": st(bool(env.get("INSTAGRAM_ACCOUNT_ID") and env.get("META_ACCESS_TOKEN")),
+                        "Instagram integration (needs account id + token)."),
+        "sms_works": st(sms_works_configured(env),
+                        "Optional SMS fallback via The SMS Works."),
+    }
+
+
+def phone_channel(env=os.environ) -> str:
+    return "whatsapp" if whatsapp_configured(env) else "sms"
+
+
 def sms_works_configured(env=os.environ) -> bool:
     return bool(env.get("SMS_WORKS_API_KEY"))
 
@@ -76,7 +145,8 @@ def send_sms_works(to: str, body: str, env=os.environ) -> None:
 
 
 def sms_configured(env=os.environ) -> bool:
-    return sms_works_configured(env) or twilio_configured(env)
+    return (whatsapp_configured(env) or sms_works_configured(env)
+            or twilio_configured(env))
 
 
 def twilio_configured(env=os.environ) -> bool:
@@ -168,22 +238,27 @@ class Notifier:
                 try:
                     if self.sms_sender is not None:
                         self.sms_sender(user["phone"], sms_body)
+                    elif whatsapp_configured(self.env):
+                        send_whatsapp(user["phone"], sms_body, self.env)
                     elif sms_works_configured(self.env):
                         send_sms_works(user["phone"], sms_body, self.env)
                     else:
                         send_sms(user["phone"], sms_body, self.env)
                     sms_status = "sent"
-                    sms_detail = ("Sent via The SMS Works API"
+                    sms_detail = ("Sent via WhatsApp Business Cloud API"
+                                  if whatsapp_configured(self.env)
+                                  else "Sent via The SMS Works API"
                                   if sms_works_configured(self.env) else "Sent via Twilio")
                 except Exception as exc:
                     sms_status = "failed"
                     sms_detail = f"SMS delivery failed: {type(exc).__name__}"[:300]
             sms_row = self.store.add_notification(
-                user["id"], None, "sms", user["phone"], subject,
+                user["id"], None, phone_channel(self.env), user["phone"], subject,
                 "Password recovery code requested. The code was texted to your "
                 "registered phone if SMS delivery is configured; it is not stored here.",
                 sms_status, sms_detail)
             result.update({"sms_status": sms_status, "sms_detail": sms_detail,
+                           "whatsapp_status": sms_status if whatsapp_configured(self.env) else None,
                            "sms_notification_id": sms_row["id"]})
         return result
 
@@ -203,11 +278,11 @@ class Notifier:
         if user.get("phone"):
             sms_body = (f"IT Pilot: ticket #{ticket['id']} {event}. "
                         f"{ticket['category']}/{ticket['priority']}, status {ticket['status']}.")
-            results.append(self._dispatch(user, ticket, "sms", user["phone"], subject, sms_body))
+            results.append(self._dispatch(user, ticket, phone_channel(self.env), user["phone"], subject, sms_body))
         return results
 
     def _dispatch(self, user, ticket, channel, destination, subject, body) -> dict:
-        sender = self.email_sender if channel == "email" else self.sms_sender
+        sender = self.email_sender if channel == "email" else self.sms_sender  # sms/whatsapp
         configured = ((smtp_configured(self.env) or brevo_configured(self.env)
                        or self.brevo_sender is not None) if channel == "email"
                       else sms_configured(self.env))
@@ -225,12 +300,15 @@ class Notifier:
                     send_brevo_email(destination, subject, body, self.env)
                 elif channel == "email":
                     send_email(destination, subject, body, self.env)
+                elif channel == "whatsapp":
+                    send_whatsapp(destination, body, self.env)
                 elif sms_works_configured(self.env):
                     send_sms_works(destination, body, self.env)
                 else:
                     send_sms(destination, body, self.env)
                 status = "sent"
                 detail = ("Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None)
+                          else "Sent via WhatsApp Business Cloud API" if channel == "whatsapp"
                           else "Sent via The SMS Works API" if channel == "sms" and sms_works_configured(self.env)
                           else "Sent via Twilio" if channel == "sms" else "")
             except Exception as exc:  # never fail the ticket because of notify
@@ -247,7 +325,7 @@ class Notifier:
         if "recovery code" in subject.lower():
             return self.store.update_notification(row["id"], row["status"],
                 "Recovery codes cannot be retried; request a new code.")
-        sender = self.email_sender if channel == "email" else self.sms_sender
+        sender = self.email_sender if channel == "email" else self.sms_sender  # sms/whatsapp
         configured = ((smtp_configured(self.env) or brevo_configured(self.env)
                        or self.brevo_sender is not None) if channel == "email"
                       else sms_configured(self.env))
@@ -263,12 +341,15 @@ class Notifier:
                 send_brevo_email(destination, subject, body, self.env)
             elif channel == "email":
                 send_email(destination, subject, body, self.env)
+            elif channel == "whatsapp":
+                send_whatsapp(destination, body, self.env)
             elif sms_works_configured(self.env):
                 send_sms_works(destination, body, self.env)
             else:
                 send_sms(destination, body, self.env)
             return self.store.update_notification(row["id"], "sent",
                 "Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None)
+                else "Sent via WhatsApp Business Cloud API" if channel == "whatsapp"
                 else "Sent via The SMS Works API" if channel == "sms" and sms_works_configured(self.env)
                 else "Sent via Twilio" if channel == "sms" else "")
         except Exception as exc:
@@ -281,6 +362,6 @@ class Notifier:
                 "Ticket updates will arrive like this.\n\n— IT Pilot (Faris Ali Javed)")
         results = [self._dispatch(user, fake, "email", user["email"], subject, body)]
         if user.get("phone"):
-            results.append(self._dispatch(user, fake, "sms", user["phone"], subject,
-                                         "IT Pilot test text. Ticket updates will arrive like this."))
+            results.append(self._dispatch(user, fake, phone_channel(self.env), user["phone"], subject,
+                                         "IT Pilot test message. Ticket updates will arrive like this."))
         return results

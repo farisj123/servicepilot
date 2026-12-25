@@ -1,5 +1,5 @@
 "use strict";
-/* AI IT Helpdesk UI. All user text rendered with textContent (XSS-safe).
+/* IT Pilot — IT Helpdesk UI. All user text rendered with textContent (XSS-safe).
    © 2026 Faris Ali Javed */
 const $ = id => document.getElementById(id);
 const csrf = () => (document.cookie.match(/(?:^|; )helpdesk_csrf=([^;]*)/) || [])[1] || "";
@@ -10,110 +10,383 @@ async function api(path, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Something went wrong. Please try again.");
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.");
   return data;
 }
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+/* Backend priorities Low/Medium/High/Critical are shown as Basic/Medium/Urgent/Critical. */
+const PRIORITY = { Low: "Basic", Medium: "Medium", High: "Urgent", Critical: "Critical" };
+const prio = p => PRIORITY[p] || p || "Medium";
 const badge = (text, cls) => el("span", text, "badge " + cls);
+const fmtDate = iso => { try { return new Date(iso).toLocaleString("en-GB"); } catch { return iso || ""; } };
 
-/* --- auth --- */
-function showAuth(signup) {
-  $("loginForm").classList.toggle("hidden", signup);
-  $("signupForm").classList.toggle("hidden", !signup);
-  $("tabLogin").classList.toggle("active", !signup);
-  $("tabSignup").classList.toggle("active", signup);
-  $("tabLogin").setAttribute("aria-selected", String(!signup));
-  $("tabSignup").setAttribute("aria-selected", String(signup));
+let currentUser = null, allTickets = [], graphMode = "days";
+
+/* ---------- live clock ---------- */
+function tickClock() {
+  $("clock").textContent = new Date().toLocaleString("en-GB",
+    { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
-$("tabLogin").onclick = () => showAuth(false);
-$("tabSignup").onclick = () => showAuth(true);
-if (location.pathname === "/signup") showAuth(true);
+tickClock(); setInterval(tickClock, 1000);
 
+/* ---------- page navigation ---------- */
+function showPage(scope, name) {
+  document.querySelectorAll(`#${scope} .page`).forEach(p =>
+    p.classList.toggle("hidden", p.dataset.page !== name));
+  document.querySelectorAll("[data-page-btn]").forEach(b =>
+    b.classList.toggle("active", b.dataset.pageBtn === name));
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.querySelectorAll("[data-nav]").forEach(b => b.addEventListener("click", e => {
+  e.preventDefault();
+  if (currentUser && b.dataset.nav === "home") { showPage("appView", "overview"); return; }
+  if (currentUser && b.dataset.nav === "contact") { showPage("appView", "contact-app"); return; }
+  showPage("publicView", b.dataset.nav);
+}));
+document.querySelectorAll("[data-page-btn]").forEach(b =>
+  b.addEventListener("click", () => showPage("appView", b.dataset.pageBtn)));
+
+/* ---------- weather (Open-Meteo, no key) ---------- */
+const WEATHER_CODES = {0:"Clear sky",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",45:"Fog",48:"Fog",
+  51:"Light drizzle",53:"Drizzle",55:"Drizzle",61:"Light rain",63:"Rain",65:"Heavy rain",
+  71:"Light snow",73:"Snow",75:"Heavy snow",80:"Rain showers",81:"Rain showers",82:"Violent showers",
+  95:"Thunderstorm",96:"Thunderstorm",99:"Thunderstorm"};
+async function loadWeather(city) {
+  const boxes = document.querySelectorAll("[data-weather]");
+  boxes.forEach(b => { b.textContent = "Loading weather…"; });
+  try {
+    const geo = await (await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=" +
+      encodeURIComponent(city))).json();
+    const place = geo.results && geo.results[0];
+    if (!place) throw new Error("not found");
+    const wx = await (await fetch("https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,wind_speed_10m&timezone=auto&latitude=" +
+      place.latitude + "&longitude=" + place.longitude)).json();
+    const c = wx.current, label = WEATHER_CODES[c.weather_code] || "Weather";
+    boxes.forEach(b => {
+      b.replaceChildren();
+      b.append(el("strong", Math.round(c.temperature_2m) + "°C"),
+        el("div", `${label} in ${place.name}${place.country ? ", " + place.country : ""}`),
+        el("div", `Wind ${Math.round(c.wind_speed_10m)} km/h · updated ${new Date().toLocaleTimeString("en-GB", {hour:"2-digit",minute:"2-digit"})}`, "hint"));
+    });
+    try { localStorage.setItem("itpilot-city", place.name); } catch {}
+  } catch {
+    boxes.forEach(b => { b.textContent = "Weather is unavailable right now. Try another town or city."; });
+  }
+}
+document.querySelectorAll(".weather-form").forEach(f => f.addEventListener("submit", e => {
+  e.preventDefault();
+  const input = f.querySelector("input");
+  if (input.value.trim()) loadWeather(input.value.trim());
+}));
+loadWeather((() => { try { return localStorage.getItem("itpilot-city") || "Nottingham"; } catch { return "Nottingham"; } })());
+
+/* ---------- auth ---------- */
 async function ensureCsrf() { if (!csrf()) await api("/api/auth/csrf"); }
-async function authSubmit(formId, path) {
-  $("authError").textContent = "";
+async function authSubmit(formId, path, errorId) {
+  $(errorId).textContent = "";
   await ensureCsrf();
   const body = Object.fromEntries(new FormData($(formId)).entries());
   try { const { user } = await api(path, { method: "POST", body: JSON.stringify(body) }); enterApp(user); }
-  catch (e) { $("authError").textContent = e.message; }
+  catch (e) { $(errorId).textContent = e.message; }
 }
-$("loginForm").onsubmit = e => { e.preventDefault(); authSubmit("loginForm", "/api/auth/login"); };
-$("signupForm").onsubmit = e => { e.preventDefault(); authSubmit("signupForm", "/api/auth/signup"); };
-$("logout").onclick = async () => { await api("/api/auth/logout", { method: "POST", body: "{}" }); location.href = "/login"; };
+$("loginForm").onsubmit = e => { e.preventDefault(); authSubmit("loginForm", "/api/auth/login", "loginError"); };
+$("signupForm").onsubmit = e => { e.preventDefault(); authSubmit("signupForm", "/api/auth/signup", "signupError"); };
+$("logout").onclick = async () => {
+  try { await api("/api/auth/logout", { method: "POST", body: "{}" }); } catch {}
+  currentUser = null;
+  $("appView").classList.add("hidden"); $("publicView").classList.remove("hidden");
+  $("logout").classList.add("hidden"); $("who").textContent = "";
+  showPage("publicView", "home");
+};
 
 function enterApp(user) {
-  $("authView").classList.add("hidden"); $("appView").classList.remove("hidden");
+  currentUser = user;
+  $("publicView").classList.add("hidden"); $("appView").classList.remove("hidden");
   $("logout").classList.remove("hidden");
   $("who").textContent = `${user.name} · ${user.role}`;
+  renderProfile();
+  showPage("appView", "overview");
   refreshAll();
+  if (!$("chatLog").children.length)
+    chatMsg(`Hello ${user.name.split(" ")[0]}! I am the IT Pilot assistant. Ask me an IT question, or describe an issue and I will raise a ticket.`, "bot");
 }
 
-/* --- dashboard --- */
-async function refreshAll() { await Promise.all([loadStats(), loadTickets(), loadNotifications()]); }
-async function loadStats() {
-  const s = await api("/api/stats"); const box = $("stats"); box.replaceChildren();
-  [["Total tickets", s.total], ["Open", s.open], ["Solved", s.solved], ["Routed to human", s.route_to_human]]
-    .forEach(([label, value]) => { const d = el("div", "", "stat"); d.append(el("span", label), el("strong", String(value))); box.append(d); });
+/* ---------- data ---------- */
+async function refreshAll() {
+  await Promise.allSettled([loadStatsAndTickets(), loadNotifications(), loadUsers(), loadReviews()]);
 }
+async function loadStatsAndTickets() {
+  const [s, t] = await Promise.all([api("/api/stats"), api("/api/tickets")]);
+  allTickets = t.tickets || [];
+  const box = $("stats"); box.replaceChildren();
+  const solvedRate = s.total ? Math.round(100 * s.solved / s.total) : 0;
+  [["Total tickets", s.total], ["Open", s.open], ["Solved", s.solved],
+   ["Solved rate", solvedRate + "%"], ["Routed to human", s.route_to_human]]
+    .forEach(([label, value]) => {
+      const d = el("div", "", "stat"); d.append(el("span", label), el("strong", String(value))); box.append(d);
+    });
+  $("mockTotal").textContent = s.total; $("mockOpen").textContent = s.open; $("mockSolved").textContent = s.solved;
+  renderPriorityBox(); drawGraph(); renderTickets();
+}
+function renderPriorityBox() {
+  const counts = { Basic: 0, Medium: 0, Urgent: 0, Critical: 0 };
+  allTickets.forEach(t => { counts[prio(t.priority)] = (counts[prio(t.priority)] || 0) + 1; });
+  const box = $("priorityBox"); box.replaceChildren();
+  Object.entries(counts).forEach(([name, n]) => {
+    const row = el("div", "", "prio-row"); row.append(badge(name, name), el("strong", String(n))); box.append(row);
+  });
+}
+
+/* ---------- statistics graph (canvas, real data) ---------- */
+document.querySelectorAll("[data-graph]").forEach(b => b.addEventListener("click", () => {
+  graphMode = b.dataset.graph;
+  document.querySelectorAll("[data-graph]").forEach(x => x.classList.toggle("ghost", x !== b));
+  drawGraph();
+}));
+function drawGraph() {
+  const canvas = $("graph"); if (!canvas) return;
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#a9c0de"; ctx.font = "15px system-ui";
+  let series = [], note = "";
+  if (graphMode === "days") {
+    const days = [], created = [], solved = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      days.push(d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
+      const key = d.toDateString();
+      created.push(allTickets.filter(t => new Date(t.created_at).toDateString() === key).length);
+      solved.push(allTickets.filter(t => t.solved_at && new Date(t.solved_at).toDateString() === key).length);
+    }
+    series = [{ label: "Created", color: "#38bdf8", values: created },
+              { label: "Solved", color: "#14b8a6", values: solved }];
+    note = "Tickets created vs solved, last 14 days.";
+    drawBars(ctx, W, H, days, series);
+  } else {
+    const counts = {};
+    allTickets.forEach(t => {
+      const k = graphMode === "priority" ? prio(t.priority) : t.category;
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    const labels = graphMode === "priority"
+      ? ["Basic", "Medium", "Urgent", "Critical"] : Object.keys(counts);
+    const colors = { Basic: "#22d3ee", Medium: "#38bdf8", Urgent: "#fb923c", Critical: "#f87171" };
+    series = [{ label: graphMode === "priority" ? "Tickets by priority" : "Tickets by category",
+                color: "#38bdf8", values: labels.map(l => counts[l] || 0),
+                colors: labels.map(l => colors[l] || "#14b8a6") }];
+    note = series[0].label + " (real ticket data).";
+    drawBars(ctx, W, H, labels, series);
+  }
+  $("graphNote").textContent = allTickets.length ? note : note + " No tickets yet — raise your first ticket to see live data.";
+}
+function drawBars(ctx, W, H, labels, series) {
+  const padL = 44, padB = 46, padT = 34, chartW = W - padL - 16, chartH = H - padB - padT;
+  const max = Math.max(1, ...series.flatMap(s => s.values));
+  ctx.strokeStyle = "#1e3a68"; ctx.fillStyle = "#a9c0de"; ctx.font = "13px system-ui";
+  for (let i = 0; i <= max; i++) {
+    const y = padT + chartH - (chartH * i / max);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - 16, y); ctx.stroke();
+    ctx.fillText(String(i), 16, y + 4);
+  }
+  const groupW = chartW / Math.max(1, labels.length);
+  const barW = Math.min(34, groupW / (series.length + 0.6));
+  labels.forEach((label, i) => {
+    series.forEach((s, j) => {
+      const v = s.values[i] || 0, h = chartH * v / max;
+      const x = padL + i * groupW + groupW / 2 - (series.length * barW) / 2 + j * barW;
+      ctx.fillStyle = (s.colors && s.colors[i]) || s.color;
+      ctx.beginPath(); ctx.roundRect(x, padT + chartH - h, barW - 3, Math.max(h, v ? 3 : 0), 4); ctx.fill();
+      if (v) { ctx.fillStyle = "#eaf2ff"; ctx.fillText(String(v), x + barW / 2 - 4, padT + chartH - h - 6); }
+    });
+    ctx.fillStyle = "#a9c0de";
+    const text = label.length > 12 ? label.slice(0, 11) + "…" : label;
+    ctx.fillText(text, padL + i * groupW + groupW / 2 - ctx.measureText(text).width / 2, H - 22);
+  });
+  let lx = padL;
+  series.forEach(s => {
+    ctx.fillStyle = s.color; ctx.fillRect(lx, 10, 14, 14);
+    ctx.fillStyle = "#eaf2ff"; ctx.fillText(s.label, lx + 20, 22);
+    lx += 34 + ctx.measureText(s.label).width + 26;
+  });
+}
+
+/* ---------- tickets ---------- */
 function ticketCard(t) {
   const card = el("article", "", "ticket");
-  const head = el("div"); head.append(badge(t.status, t.status), badge(t.priority, t.priority), badge(t.category, "cat"));
+  const head = el("div");
+  head.append(badge(t.status, t.status), badge(prio(t.priority), prio(t.priority)), badge(t.category, "cat"));
+  if (t.route_to_human) head.append(badge("Human analyst", "cat"));
   card.append(head, el("h3", `Ticket #${t.id}`), el("p", t.text),
     el("p", "Suggested solution: " + t.suggested_resolution),
-    el("p", `Confidence ${Math.round(t.confidence * 100)}% · ${new Date(t.created_at).toLocaleString("en-GB")}`));
-  const btn = el("button", t.status === "open" ? "Mark solved" : "Reopen", "btn");
+    el("p", `Confidence ${Math.round(t.confidence * 100)}% · ${fmtDate(t.created_at)}` +
+      ((t.matched_keywords || []).length ? " · Evidence: " + t.matched_keywords.join(", ") : "")));
+  const btn = el("button", t.status === "open" ? "Mark solved" : "Reopen", "btn small");
   btn.type = "button";
   btn.onclick = async () => {
-    await api(`/api/tickets/${t.id}`, { method: "PATCH",
-      body: JSON.stringify({ status: t.status === "open" ? "solved" : "open" }) });
-    refreshAll();
+    btn.disabled = true;
+    try {
+      await api(`/api/tickets/${t.id}`, { method: "PATCH",
+        body: JSON.stringify({ status: t.status === "open" ? "solved" : "open" }) });
+      refreshAll();
+    } catch (e) { btn.disabled = false; alert(e.message); }
   };
-  card.append(btn); return card;
+  card.append(btn);
+  const attBox = el("div", "", "attachments");
+  const file = document.createElement("input");
+  file.type = "file"; file.accept = "image/png,image/jpeg,image/gif,image/webp,application/pdf,video/mp4,text/plain";
+  file.setAttribute("aria-label", `Attach media to ticket ${t.id}`);
+  const attBtn = el("button", "📎 Attach media", "btn small ghost"); attBtn.type = "button";
+  attBtn.onclick = async () => {
+    const f = file.files && file.files[0];
+    if (!f) { alert("Choose a screenshot, photo, video or PDF first (max 2 MB)."); return; }
+    if (f.size > 2_000_000) { alert("File is over 2 MB."); return; }
+    attBtn.disabled = true;
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = ""; buf.forEach(b => { bin += String.fromCharCode(b); });
+      await api(`/api/tickets/${t.id}/attachments`, { method: "POST", body: JSON.stringify({
+        filename: f.name, content_type: f.type || "application/octet-stream",
+        data_base64: btoa(bin) }) });
+      loadAttachments(t.id, attBox);
+    } catch (e) { alert(e.message); }
+    finally { attBtn.disabled = false; }
+  };
+  const attRow = el("div", "", "row"); attRow.append(file, attBtn);
+  card.append(attRow, attBox);
+  loadAttachments(t.id, attBox);
+  return card;
 }
-async function loadTickets() {
-  const q = encodeURIComponent($("search").value.trim());
-  const status = encodeURIComponent($("statusFilter").value);
-  const { tickets } = await api(`/api/tickets?q=${q}&status=${status}`);
+async function loadAttachments(ticketId, box) {
+  try {
+    const { attachments } = await api(`/api/tickets/${ticketId}/attachments`);
+    box.replaceChildren();
+    attachments.forEach(a => {
+      const link = el("a", `📎 ${a.filename} (${Math.max(1, Math.round(a.size / 1024))} KB)`);
+      link.href = `/api/attachments/${a.id}`;
+      const row = el("div"); row.append(link); box.append(row);
+    });
+  } catch { /* attachments are optional */ }
+}
+function renderTickets() {
+  const q = $("search").value.trim().toLowerCase();
+  const status = $("statusFilter").value, priority = $("priorityFilter").value;
+  const list = allTickets.filter(t =>
+    (!status || t.status === status) &&
+    (!priority || prio(t.priority) === priority) &&
+    (!q || (t.text + " " + t.category).toLowerCase().includes(q)));
   const box = $("tickets"); box.replaceChildren();
-  if (!tickets.length) box.append(el("p", "No tickets yet. Submit your first ticket.", "hint"));
-  tickets.forEach(t => box.append(ticketCard(t)));
+  if (!list.length) box.append(el("p", "No tickets match. Raise a new ticket to get started.", "hint"));
+  list.forEach(t => box.append(ticketCard(t)));
 }
-async function loadNotifications() {
-  const { notifications } = await api("/api/notifications");
-  const box = $("notifications"); box.replaceChildren();
-  if (!notifications.length) box.append(el("p", "No notifications yet.", "hint"));
-  notifications.slice(0, 10).forEach(n =>
-    box.append(el("div", `${n.channel.toUpperCase()} → ${n.destination} · ${n.status} · ${n.subject}`)));
-}
+$("search").oninput = renderTickets;
+$("statusFilter").onchange = renderTickets;
+$("priorityFilter").onchange = renderTickets;
 $("refresh").onclick = refreshAll;
-$("search").oninput = loadTickets; $("statusFilter").onchange = loadTickets;
+$("refreshSide").onclick = refreshAll;
 $("sample").onchange = e => { $("ticket").value = e.target.value; };
 
 $("submitTicket").onclick = async () => {
   $("ticketError").textContent = "";
   const text = $("ticket").value.trim();
   if (text.length < 3) { $("ticketError").textContent = "Please describe the issue first."; return; }
+  $("submitTicket").disabled = true;
   try {
     const { ticket } = await api("/api/tickets", { method: "POST", body: JSON.stringify({ text }) });
     const r = $("result"); r.replaceChildren(); r.classList.remove("hidden");
-    const head = el("div"); head.append(badge(ticket.status, ticket.status), badge(ticket.priority, ticket.priority), badge(ticket.category, "cat"));
+    const head = el("div");
+    head.append(badge(ticket.status, ticket.status), badge(prio(ticket.priority), prio(ticket.priority)), badge(ticket.category, "cat"));
     r.append(head, el("h3", `Ticket #${ticket.id} created`),
       el("p", "Suggested solution: " + ticket.suggested_resolution),
-      el("p", "Why: " + ([...ticket.matched_keywords, ...ticket.priority_reasons].join(" · ") || "low confidence — routed to a human")),
-      el("p", ticket.route_to_human ? "Routed to a human analyst." : "You can mark it solved in your history if this fixes it."));
+      el("p", "Why: " + ([...(ticket.matched_keywords || []), ...(ticket.priority_reasons || [])].join(" · ") ||
+        "low confidence — routed to a human")),
+      el("p", ticket.route_to_human ? "Routed to a human analyst. You will be updated by email and phone."
+                                    : "You can mark it solved in Tickets if this fixes it."));
     $("ticket").value = ""; refreshAll();
   } catch (e) { $("ticketError").textContent = e.message; }
+  finally { $("submitTicket").disabled = false; }
 };
 
-/* --- AI assistant chat --- */
-function chatMsg(text, who) { const m = el("div", text, "msg " + who); $("chatLog").append(m); m.scrollIntoView({ block: "nearest" }); }
+/* ---------- notifications / updates ---------- */
+async function loadNotifications() {
+  const { notifications } = await api("/api/notifications");
+  const box = $("notifications"); box.replaceChildren();
+  if (!notifications.length) box.append(el("p", "No updates yet. Ticket updates will appear here.", "hint"));
+  notifications.slice(0, 30).forEach(n => {
+    const d = el("div");
+    d.append(el("strong", `${n.channel.toUpperCase()} · ${n.status} · `),
+      el("span", `${n.subject} → ${n.destination} · ${fmtDate(n.created_at)}`));
+    box.append(d);
+  });
+  const latest = $("latestUpdates"); latest.replaceChildren(); latest.className = "mini-list";
+  if (!notifications.length) latest.append(el("div", "No updates yet."));
+  notifications.slice(0, 4).forEach(n => latest.append(el("div", `${n.subject} (${n.status})`)));
+}
+
+/* ---------- registered users ---------- */
+async function loadUsers() {
+  try {
+    const data = await api("/api/users");
+    $("totalUsers").textContent = data.total;
+    const box = $("usersList"); box.replaceChildren();
+    (data.users || []).forEach(u => {
+      const row = el("div", "", "user-row");
+      row.append(el("strong", u.name), el("span", u.email), badge(u.role, "cat"));
+      box.append(row);
+    });
+    $("usersNote").textContent = (data.users && data.users.length)
+      ? "User list visible to agents and admin only."
+      : "For privacy, the full user list is visible to agents and admin only. The total above is live.";
+  } catch { $("totalUsers").textContent = "–"; }
+}
+
+/* ---------- reviews ---------- */
+async function loadReviews() {
+  try {
+    const { reviews } = await api("/api/reviews");
+    const box = $("reviewsList"); box.replaceChildren();
+    if (!reviews.length) box.append(el("p", "No user reviews yet. Be the first to leave one.", "hint"));
+    reviews.forEach(r => {
+      const card = el("article", "", "ticket");
+      card.append(el("p", "★".repeat(r.rating) + "☆".repeat(5 - r.rating)),
+        el("p", r.text), el("p", `${r.author} · ${fmtDate(r.created_at)}`, "hint"));
+      box.append(card);
+    });
+  } catch { /* reviews optional */ }
+}
+$("reviewForm").onsubmit = async e => {
+  e.preventDefault();
+  $("reviewError").textContent = "";
+  try {
+    await api("/api/reviews", { method: "POST", body: JSON.stringify({
+      rating: Number($("reviewRating").value), text: $("reviewText").value.trim() }) });
+    $("reviewText").value = ""; loadReviews();
+  } catch (err) { $("reviewError").textContent = err.message; }
+};
+
+/* ---------- profile ---------- */
+function renderProfile() {
+  if (!currentUser) return;
+  const grid = el("div", "", "profile-grid");
+  [["Name", currentUser.name], ["Email", currentUser.email],
+   ["Phone", currentUser.phone || "Not added"], ["Role", currentUser.role]]
+    .forEach(([label, value]) => {
+      const d = el("div"); d.append(el("span", label), el("strong", value || "—")); grid.append(d);
+    });
+  $("profileBox").replaceChildren(grid);
+}
+
+/* ---------- assistant ---------- */
+function chatMsg(text, who) {
+  const m = el("div", text, "msg " + who);
+  $("chatLog").append(m); m.scrollIntoView({ block: "nearest" });
+}
 async function askAssistant(createTicket) {
   const message = $("chatInput").value.trim(); if (!message) return;
   chatMsg(message, "user"); $("chatInput").value = "";
   try {
     const d = await api("/api/assistant/chat", { method: "POST",
       body: JSON.stringify({ message, create_ticket: createTicket }) });
-    chatMsg(d.reply + (d.ticket ? ` Ticket #${d.ticket.id} created.` : ""), "bot");
+    chatMsg(d.reply + (d.ticket ? ` Ticket #${d.ticket.id} created (${prio(d.ticket.priority)} priority).` : ""), "bot");
     if (d.ticket) refreshAll();
   } catch (e) { chatMsg(e.message, "bot"); }
 }
@@ -121,9 +394,12 @@ $("chatSend").onclick = () => askAssistant(false);
 $("chatTicket").onclick = () => askAssistant(true);
 $("chatInput").addEventListener("keydown", e => { if (e.key === "Enter") askAssistant(false); });
 
-/* --- boot --- */
+/* ---------- boot ---------- */
 (async () => {
   await ensureCsrf();
+  if (location.pathname === "/signup") showPage("publicView", "signup");
+  else if (location.pathname === "/login") showPage("publicView", "signin");
   try { const { user } = await api("/api/auth/me"); enterApp(user); }
-  catch { /* stay on login */ chatMsg("Hello! Log in, then ask me an IT question.", "bot"); }
+  catch { /* stay on public pages */ }
+  setInterval(() => { if (currentUser) refreshAll(); }, 30000);
 })();

@@ -86,8 +86,28 @@ async function authSubmit(formId, path, errorId) {
   $(errorId).textContent = "";
   await ensureCsrf();
   const body = Object.fromEntries(new FormData($(formId)).entries());
-  try { const { user } = await api(path, { method: "POST", body: JSON.stringify(body) }); enterApp(user); }
-  catch (e) { $(errorId).textContent = e.message; }
+  try { const d = await api(path, { method: "POST", body: JSON.stringify(body) });
+    enterApp(d.user);
+    if (d.already_signed_in && d.message) {
+      const banner = $("signedInBanner");
+      if (banner) banner.textContent = "✅ " + d.message;
+    } }
+  catch (e) {
+    $(errorId).textContent = e.message;
+    if (/already registered/i.test(e.message)) {
+      const out = $("checkEmailResult");
+      if (out) { out.replaceChildren();
+        out.append(el("strong", "Already registered. "),
+          el("span", "Please sign in with this email, or use forgot password. "));
+        const btn = el("button", "Sign in", "linklike"); btn.type = "button";
+        btn.onclick = () => { const le = document.querySelector("#loginForm input[name=email]");
+          if (le) le.value = body.email || ""; showPage("publicView", "signin"); };
+        out.append(btn); }
+    }
+    if (/already signed in/i.test(e.message)) {
+      try { const { user } = await api("/api/auth/me"); enterApp(user); } catch {}
+    }
+  }
 }
 $("loginForm").onsubmit = e => { e.preventDefault(); authSubmit("loginForm", "/api/auth/login", "loginError"); };
 $("signupForm").onsubmit = e => { e.preventDefault(); authSubmit("signupForm", "/api/auth/signup", "signupError"); };
@@ -159,7 +179,11 @@ function enterApp(user) {
   currentUser = user;
   $("publicView").classList.add("hidden"); $("appView").classList.remove("hidden");
   $("logout").classList.remove("hidden");
-  $("who").textContent = `${user.name} · ${user.role}`;
+  $("who").textContent = `Already signed in: ${user.name} · ${user.role}`;
+  const banner = $("signedInBanner");
+  if (banner) banner.textContent =
+    `✅ Already signed in as ${user.name} (${user.email}) · ${user.role}. ` +
+    "Your account is stored — you will stay registered.";
   renderProfile();
   showPage("appView", "overview");
   refreshAll();
@@ -497,9 +521,19 @@ if (checkEmailBtn) checkEmailBtn.onclick = async () => {
   if (!email) { out.textContent = "Enter your email first."; return; }
   await ensureCsrf();
   try { const d = await api("/api/auth/check-email", { method: "POST", body: JSON.stringify({ email }) });
-    out.textContent = d.registered
-      ? "This email is already registered. Please sign in, or use forgot password."
-      : "Good news — this email is not registered yet. You can create your account.";
+    if (d.already_signed_in) {
+      out.textContent = "✅ " + (d.message || "Already signed in.");
+    } else if (d.registered) {
+      out.replaceChildren();
+      out.append(el("strong", "Already registered. "),
+        el("span", "This email already has an account. Please sign in, or use forgot password. "));
+      const btn = el("button", "Sign in", "linklike"); btn.type = "button";
+      btn.onclick = () => { const le = document.querySelector("#loginForm input[name=email]");
+        if (le) le.value = email; showPage("publicView", "signin"); };
+      out.append(btn);
+    } else {
+      out.textContent = "Good news — this email is not registered yet. You can create your account.";
+    }
   } catch (e) { out.textContent = e.message; }
 };
 

@@ -467,3 +467,128 @@ $("chatInput").addEventListener("keydown", e => { if (e.key === "Enter") askAssi
   catch { /* stay on public pages */ }
   setInterval(() => { if (currentUser) refreshAll(); }, 30000);
 })();
+
+/* ---------- live queue, email check, public assistant, admin, retry ---------- */
+async function loadQueue() {
+  try {
+    const q = await api("/api/queue");
+    const box = $("queueStats"); if (!box) return; box.replaceChildren();
+    [["Open tickets", q.open], ["Solved", q.solved], ["Urgent open", q.urgent],
+     ["Registered users", q.total_users],
+     ["Updates sent", q.notifications.sent], ["Updates failed", q.notifications.failed]]
+      .forEach(([label, value]) => { const d = el("div", "", "stat");
+        d.append(el("span", label), el("strong", String(value))); box.append(d); });
+    const recent = $("queueRecent"); recent.replaceChildren();
+    if (!q.recent_tickets.length) recent.append(el("div", "No tickets yet."));
+    q.recent_tickets.forEach(t => { const row = el("div");
+      row.append(badge(t.status, t.status), badge(prio(t.priority), prio(t.priority)),
+        el("span", " " + t.category)); recent.append(row); });
+    $("queueUpdated").textContent = "Updated " + new Date().toLocaleTimeString("en-GB");
+    const mock = { mockTotal: q.total_tickets, mockOpen: q.open, mockSolved: q.solved };
+    Object.entries(mock).forEach(([id, v]) => { if ($(id)) $(id).textContent = v; });
+  } catch { /* queue is best-effort */ }
+}
+loadQueue(); setInterval(loadQueue, 5000);
+
+const checkEmailBtn = $("checkEmail");
+if (checkEmailBtn) checkEmailBtn.onclick = async () => {
+  const email = $("signupEmail").value.trim();
+  const out = $("checkEmailResult");
+  if (!email) { out.textContent = "Enter your email first."; return; }
+  await ensureCsrf();
+  try { const d = await api("/api/auth/check-email", { method: "POST", body: JSON.stringify({ email }) });
+    out.textContent = d.registered
+      ? "This email is already registered. Please sign in, or use forgot password."
+      : "Good news — this email is not registered yet. You can create your account.";
+  } catch (e) { out.textContent = e.message; }
+};
+
+async function askPublicAssistant() {
+  const input = $("pubChatInput"), message = input.value.trim(); if (!message) return;
+  const log = $("pubChatLog");
+  log.append(el("div", message, "msg user")); input.value = "";
+  await ensureCsrf();
+  try { const d = await api("/api/assistant/public-chat", { method: "POST", body: JSON.stringify({ message }) });
+    log.append(el("div", d.reply, "msg bot"));
+  } catch (e) { log.append(el("div", e.message, "msg bot")); }
+}
+if ($("pubChatSend")) { $("pubChatSend").onclick = askPublicAssistant;
+  $("pubChatInput").addEventListener("keydown", e => { if (e.key === "Enter") askPublicAssistant(); }); }
+
+/* chat history reload + admin + updates retry/test, hooked into refresh */
+const _enterApp = enterApp;
+enterApp = function(user) {
+  _enterApp(user);
+  $("adminNav").classList.toggle("hidden", !(user.role === "admin" || user.role === "agent"));
+  api("/api/assistant/history").then(({ messages }) => {
+    if (messages.length) { $("chatLog").replaceChildren();
+      messages.forEach(m => chatMsg(m.text, m.role === "user" ? "user" : "bot")); }
+  }).catch(() => {});
+  if (user.role === "admin" || user.role === "agent") loadAdmin();
+};
+async function loadAdmin() {
+  try {
+    const [{ tickets }, usersData] = await Promise.all([api("/api/tickets"), api("/api/users")]);
+    const box = $("adminTickets"); box.replaceChildren();
+    if (!tickets.length) box.append(el("p", "No tickets yet.", "hint"));
+    tickets.forEach(t => box.append(ticketCard(t)));
+    const ub = $("adminUsers"); ub.replaceChildren();
+    (usersData.users || []).forEach(u => {
+      const row = el("div", "", "user-row");
+      row.append(el("strong", u.name), el("span", u.email), badge(u.role, "cat"));
+      if (currentUser && currentUser.role === "admin") {
+        const sel = document.createElement("select");
+        ["user", "agent", "admin"].forEach(r => { const o = el("option", r); o.value = r;
+          if (r === u.role) o.selected = true; sel.append(o); });
+        sel.setAttribute("aria-label", `Role for ${u.email}`);
+        sel.onchange = async () => { try {
+          await api(`/api/admin/users/${u.id}/role`, { method: "PATCH", body: JSON.stringify({ role: sel.value }) });
+          loadAdmin(); } catch (e) { alert(e.message); } };
+        row.append(sel);
+      }
+      ub.append(row);
+    });
+    if (currentUser && currentUser.role === "admin") {
+      const { audit } = await api("/api/admin/audit");
+      const ab = $("auditLog"); ab.replaceChildren();
+      audit.slice(0, 30).forEach(a => ab.append(el("div",
+        `${fmtDate(a.created_at)} · ${a.action} · ${a.detail || ""}`)));
+    } else { $("auditLog").textContent = "Audit log is admin only."; }
+  } catch (e) { $("adminTickets").textContent = e.message; }
+}
+document.querySelectorAll("[data-page-btn]").forEach(b =>
+  b.addEventListener("click", () => { if (b.dataset.pageBtn === "admin") loadAdmin(); }));
+
+const _loadNotifications = loadNotifications;
+loadNotifications = async function() {
+  await _loadNotifications();
+  try {
+    const { notifications } = await api("/api/notifications");
+    const counts = { queued: 0, sent: 0, failed: 0, logged: 0 };
+    notifications.forEach(n => { counts[n.status] = (counts[n.status] || 0) + 1; });
+    const box = $("updateCounts"); box.replaceChildren();
+    [["Queued", counts.queued], ["Sent", counts.sent], ["Failed", counts.failed], ["Logged", counts.logged]]
+      .forEach(([label, value]) => { const d = el("div", "", "stat");
+        d.append(el("span", label), el("strong", String(value))); box.append(d); });
+    const list = $("notifications");
+    [...list.children].forEach((row, i) => {
+      const n = notifications[i]; if (!n) return;
+      if (n.detail) row.append(el("div", n.detail, "hint"));
+      if (n.status === "failed" || n.status === "logged") {
+        const btn = el("button", "Retry", "btn small ghost"); btn.type = "button";
+        btn.onclick = async () => { btn.disabled = true;
+          try { await api(`/api/notifications/${n.id}/retry`, { method: "POST", body: "{}" });
+            loadNotifications(); } catch (e) { alert(e.message); btn.disabled = false; } };
+        row.append(btn);
+      }
+    });
+  } catch { /* counts optional */ }
+};
+if ($("testDelivery")) $("testDelivery").onclick = async () => {
+  $("testDeliveryResult").textContent = "Sending test…";
+  try { const d = await api("/api/notifications/test", { method: "POST", body: "{}" });
+    $("testDeliveryResult").textContent = d.notifications.map(n =>
+      `${n.channel}: ${n.status}${n.detail ? " (" + n.detail + ")" : ""}`).join(" · ");
+    loadNotifications();
+  } catch (e) { $("testDeliveryResult").textContent = e.message; }
+};

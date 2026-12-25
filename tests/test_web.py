@@ -41,7 +41,7 @@ class WebTests(unittest.TestCase):
         for path in ("/", "/login", "/signup", "/dashboard"):
             r = self.client.get(path)
             self.assertEqual(r.status_code, 200, path)
-            self.assertIn("AI IT Helpdesk", r.text)
+            self.assertIn("IT Pilot", r.text)
 
 if __name__ == "__main__":
     unittest.main()

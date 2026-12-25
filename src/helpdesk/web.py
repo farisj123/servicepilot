@@ -139,13 +139,16 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                 _demo_cache["data"] = (STATIC / "it-pilot-demo.mp4").read_bytes()
         return _demo_cache["data"]
 
-    @app.get("/demo-video.mp4", include_in_schema=False)
+    @app.api_route("/demo-video.mp4", methods=["GET", "HEAD"], include_in_schema=False)
     def demo_video(request: Request):
         """Serve the demo as a real MP4 (iPhone Safari needs Range + MIME,
         blob URLs are blocked by CSP and lose the tap gesture)."""
         data = _demo_bytes(); total = len(data)
         headers = {"Accept-Ranges": "bytes",
                    "Cache-Control": "public, max-age=86400"}
+        if request.method == "HEAD":
+            headers["Content-Length"] = str(total)
+            return Response(status_code=200, media_type="video/mp4", headers=headers)
         rng = request.headers.get("range", "")
         m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
         if m and (m.group(1) or m.group(2)):

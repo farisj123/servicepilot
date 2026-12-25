@@ -75,7 +75,14 @@ class AttachmentRequest(BaseModel):
 def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                brevo_sender=None):
     env = os.environ if env is None else env
-    store = Store(db_path or env.get("HELPDESK_DB", "data/helpdesk.db"))
+    # Production: DATABASE_URL (Postgres) so all data persists across
+    # redeploys. Local/tests: SQLite file (or explicit db_path).
+    if db_path:
+        store = Store(db_path)
+    elif env.get("DATABASE_URL"):
+        store = Store(database_url=env["DATABASE_URL"])
+    else:
+        store = Store(env.get("HELPDESK_DB", "data/helpdesk.db"))
     notifier = Notifier(store, email_sender=email_sender, sms_sender=sms_sender,
                         env=env, brevo_sender=brevo_sender)
     secure = env.get("HELPDESK_SECURE_COOKIES", "0") == "1"
@@ -120,7 +127,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         return {"user": {k: user.get(k, "") for k in ("id","name","email","phone","role")}}
 
     @app.get("/api/health", tags=["system"])
-    def health(): return {"status": "ok", "service": "ai-it-helpdesk", "version": VERSION}
+    def health(): return {"status": "ok", "service": "ai-it-helpdesk",
+        "version": VERSION, "database": store.backend,
+        "persistent": store.persistent}
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/signup", include_in_schema=False)
@@ -173,9 +182,17 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.post("/api/auth/check-email", tags=["auth"])
     def check_email(req: ForgotPasswordRequest, request: Request):
         require_csrf(request)
+        signed_in = store.session_user(request.cookies.get(SESSION_COOKIE))
+        if signed_in and normalise_email(req.email) == signed_in[0]["email"]:
+            return {"registered": True, "already_signed_in": True,
+                    "message": f"Already signed in as {signed_in[0]['email']}."}
         if not limiter.allow("checkemail:" + key(request, req.email)):
             raise HTTPException(429, "Too many attempts. Try again later.")
-        return {"registered": store.user_by_email(req.email) is not None}
+        registered = store.user_by_email(req.email) is not None
+        return {"registered": registered, "already_signed_in": False,
+                "message": ("Already registered — please sign in, or use "
+                            "forgot password." if registered else
+                            "This email is not registered yet.")}
 
     @app.get("/api/auth/csrf", tags=["auth"])
     def csrf_token(response: Response):
@@ -187,12 +204,19 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.post("/api/auth/signup", status_code=201, tags=["auth"])
     def signup(req: SignupRequest, request: Request, response: Response):
         require_csrf(request)
+        signed_in = store.session_user(request.cookies.get(SESSION_COOKIE))
+        if signed_in:
+            raise HTTPException(409, "Already signed in as "
+                f"{signed_in[0]['email']}. You are already registered — "
+                "use the dashboard, or log out to create another account.")
         if not limiter.allow("signup:" + key(request, req.email)):
             raise HTTPException(429, "Too many attempts. Try again later.")
         errors = validate_signup(req.name, req.email, req.password, req.phone)
         if errors: raise HTTPException(422, "; ".join(errors))
         user = store.create_user(req.name, req.email, normalise_phone(req.phone), req.password)
-        if user is None: raise HTTPException(409, "An account with this email already exists.")
+        if user is None: raise HTTPException(409, "Already registered — "
+            "an account with this email already exists. Please sign in, "
+            "or use forgot password.")
         if normalise_email(req.email) in admin_emails:
             store.set_role(user["id"], "admin"); user = store.get_user(user["id"])
         store.audit(user["id"], "signup", user["email"])
@@ -201,6 +225,12 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.post("/api/auth/login", tags=["auth"])
     def login(req: LoginRequest, request: Request, response: Response):
         require_csrf(request)
+        signed_in = store.session_user(request.cookies.get(SESSION_COOKIE))
+        if signed_in and normalise_email(req.email) == signed_in[0]["email"]:
+            return {"user": {k: signed_in[0].get(k, "") for k in
+                    ("id", "name", "email", "phone", "role")},
+                    "already_signed_in": True,
+                    "message": f"Already signed in as {signed_in[0]['email']}."}
         if not limiter.allow("login:" + key(request, req.email)):
             raise HTTPException(429, "Too many attempts. Try again later.")
         user = store.user_by_email(req.email)
@@ -209,6 +239,8 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
             store.audit(user["id"] if user else None, "login_failed", normalise_email(req.email))
             raise HTTPException(401, "Invalid email or password.")
         store.delete_session(request.cookies.get(SESSION_COOKIE))
+        if normalise_email(req.email) in admin_emails and user.get("role") != "admin":
+            store.set_role(user["id"], "admin"); user = store.get_user(user["id"])
         store.audit(user["id"], "login", user["email"])
         return start_session(response, user)
 

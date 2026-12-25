@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: it-pilot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: PYTHONPATH=src uvicorn helpdesk.web:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: HELPDESK_SECURE_COOKIES
+        value: "1"

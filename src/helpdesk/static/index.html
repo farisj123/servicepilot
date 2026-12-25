@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI IT Helpdesk Assistant — Faris Ali Javed</title>
+<meta name="description" content="Secure, explainable AI IT helpdesk: login, submit tickets, AI triage, suggested solutions, email and SMS updates.">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true">AI</span>
+    <div><strong>AI IT Helpdesk</strong><small>Explainable triage · human oversight</small></div></div>
+  <nav aria-label="Account">
+    <span id="who" class="who"></span>
+    <button id="logout" class="btn ghost hidden" type="button">Log out</button>
+  </nav>
+</header>
+
+<main id="main">
+  <!-- Auth -->
+  <section id="authView" class="auth-wrap" aria-labelledby="authTitle">
+    <div class="hero">
+      <h1 id="authTitle">IT support that explains itself.</h1>
+      <p>Log in, describe your issue, and the assistant classifies it, suggests a
+      safe first-line fix with evidence, tracks it as a ticket, and emails/texts
+      you when it is created and solved. Security issues go straight to a human.</p>
+      <ul class="ticks">
+        <li>Secure login &amp; signup (hashed passwords, CSRF, rate limiting)</li>
+        <li>AI category, priority, confidence &amp; suggested solution</li>
+        <li>Ticket history, search, status badges, dashboard stats</li>
+        <li>Email + SMS updates, with in-app notification outbox</li>
+      </ul>
+    </div>
+    <div class="card auth-card">
+      <div class="tabs" role="tablist" aria-label="Login or signup">
+        <button id="tabLogin" role="tab" aria-selected="true" class="tab active" type="button">Log in</button>
+        <button id="tabSignup" role="tab" aria-selected="false" class="tab" type="button">Sign up</button>
+      </div>
+      <form id="loginForm" novalidate>
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary wide" type="submit">Log in</button>
+      </form>
+      <form id="signupForm" class="hidden" novalidate>
+        <label>Full name <input name="name" autocomplete="name" required minlength="2" maxlength="80"></label>
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Phone for SMS updates (optional, international)
+          <input name="phone" type="tel" autocomplete="tel" placeholder="+447435692674"></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" required
+          aria-describedby="pwHint"></label>
+        <p id="pwHint" class="hint">10+ characters with upper, lower case and a number.</p>
+        <button class="btn primary wide" type="submit">Create account</button>
+      </form>
+      <p id="authError" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="appView" class="hidden" aria-labelledby="dashTitle">
+    <h1 id="dashTitle" class="sr-only">Helpdesk dashboard</h1>
+    <div class="stats" id="stats" aria-live="polite"></div>
+
+    <div class="layout">
+      <div class="col">
+        <section class="card" aria-labelledby="newTicketTitle">
+          <h2 id="newTicketTitle">Submit a ticket</h2>
+          <label for="ticket">Describe the IT issue</label>
+          <textarea id="ticket" rows="4" maxlength="2000"
+            placeholder="e.g. The office Wi-Fi is down and nobody can work"></textarea>
+          <div class="row">
+            <button id="submitTicket" class="btn primary" type="button">Submit &amp; get AI solution</button>
+            <select id="sample" aria-label="Try a sample ticket">
+              <option value="">Try a sample…</option>
+              <option>I forgot my password and cannot log in to Microsoft 365</option>
+              <option>The office Wi-Fi is down and nobody can work</option>
+              <option>I received a suspicious email with a phishing link</option>
+              <option>My laptop screen is broken and battery will not charge</option>
+            </select>
+          </div>
+          <p id="ticketError" class="error" role="alert"></p>
+          <div id="result" class="result hidden" aria-live="polite"></div>
+        </section>
+
+        <section class="card" aria-labelledby="chatTitle">
+          <h2 id="chatTitle">AI assistant</h2>
+          <div id="chatLog" class="chat" aria-live="polite" aria-label="Assistant chat"></div>
+          <label for="chatInput">Ask an IT question</label>
+          <div class="row">
+            <input id="chatInput" type="text" maxlength="2000" placeholder="e.g. Outlook will not open">
+            <button id="chatSend" class="btn" type="button">Ask</button>
+            <button id="chatTicket" class="btn ghost" type="button">Ask + create ticket</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="card" aria-labelledby="historyTitle">
+          <h2 id="historyTitle">Ticket history</h2>
+          <div class="row filters">
+            <input id="search" type="search" placeholder="Search tickets…" aria-label="Search tickets">
+            <select id="statusFilter" aria-label="Filter by status">
+              <option value="">All statuses</option><option value="open">Open</option>
+              <option value="solved">Solved</option>
+            </select>
+            <button id="refresh" class="btn ghost" type="button">Refresh</button>
+          </div>
+          <div id="tickets" class="tickets"></div>
+        </section>
+        <section class="card" aria-labelledby="notifTitle">
+          <h2 id="notifTitle">Notifications</h2>
+          <p class="hint">Email/SMS sent when configured; otherwise logged here.</p>
+          <div id="notifications" class="notifications"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>Built by Faris Ali Javed · MSc Information Technology, University of Derby ·
+ITIL Foundation v5 · <a href="/docs">API docs</a> · © 2026 Faris Ali Javed</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

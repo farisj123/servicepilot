@@ -1,0 +1,110 @@
+"""Email (SMTP) and SMS (Twilio) notifications, configured by env only.
+
+Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
+
+No credentials are hardcoded. If SMTP/Twilio env vars are absent the
+message is written to the in-app outbox (status ``logged``) instead of
+being sent, so the demo works with zero configuration and nothing is
+silently lost. Senders are injectable for tests.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import smtplib
+import urllib.parse
+import urllib.request
+from email.message import EmailMessage
+
+log = logging.getLogger("helpdesk.notify")
+
+
+def smtp_configured(env=os.environ) -> bool:
+    return bool(env.get("SMTP_HOST") and env.get("SMTP_FROM"))
+
+
+def twilio_configured(env=os.environ) -> bool:
+    return bool(env.get("TWILIO_ACCOUNT_SID") and env.get("TWILIO_AUTH_TOKEN")
+                and env.get("TWILIO_FROM_NUMBER"))
+
+
+def send_email(to: str, subject: str, body: str, env=os.environ) -> None:
+    msg = EmailMessage()
+    msg["From"] = env["SMTP_FROM"]
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    port = int(env.get("SMTP_PORT", "587"))
+    with smtplib.SMTP(env["SMTP_HOST"], port, timeout=15) as smtp:
+        if env.get("SMTP_USE_TLS", "1") != "0":
+            smtp.starttls()
+        if env.get("SMTP_USERNAME"):
+            smtp.login(env["SMTP_USERNAME"], env.get("SMTP_PASSWORD", ""))
+        smtp.send_message(msg)
+
+
+def send_sms(to: str, body: str, env=os.environ) -> None:
+    """Twilio REST API via stdlib HTTPS (no SDK dependency)."""
+    sid = env["TWILIO_ACCOUNT_SID"]
+    data = urllib.parse.urlencode(
+        {"To": to, "From": env["TWILIO_FROM_NUMBER"], "Body": body}).encode()
+    req = urllib.request.Request(
+        f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+        data=data, method="POST")
+    import base64
+    creds = base64.b64encode(f"{sid}:{env['TWILIO_AUTH_TOKEN']}".encode()).decode()
+    req.add_header("Authorization", f"Basic {creds}")
+    with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 (fixed host)
+        resp.read()
+
+
+class Notifier:
+    """Dispatches to email + SMS, always recording an outbox row."""
+
+    def __init__(self, store, email_sender=None, sms_sender=None, env=None):
+        self.store = store
+        self.env = os.environ if env is None else env
+        self.email_sender = email_sender  # None -> real SMTP if configured
+        self.sms_sender = sms_sender
+
+    def notify_ticket(self, user: dict, ticket: dict, event: str) -> list[dict]:
+        """event: 'created' or 'solved'."""
+        subject = f"Ticket #{ticket['id']} {event} — {ticket['category']} ({ticket['priority']})"
+        body = (
+            f"Hello {user['name']},\n\n"
+            f"Your IT helpdesk ticket #{ticket['id']} has been {event}.\n"
+            f"Issue: {ticket['text']}\n"
+            f"Category: {ticket['category']} · Priority: {ticket['priority']} · "
+            f"Status: {ticket['status']}\n"
+            f"Suggested solution: {ticket['suggested_resolution']}\n\n"
+            "— AI IT Helpdesk Assistant (Faris Ali Javed)"
+        )
+        results = [self._dispatch(user, ticket, "email", user["email"], subject, body)]
+        if user.get("phone"):
+            sms_body = (f"AI IT Helpdesk: ticket #{ticket['id']} {event}. "
+                        f"{ticket['category']}/{ticket['priority']}, status {ticket['status']}.")
+            results.append(self._dispatch(user, ticket, "sms", user["phone"], subject, sms_body))
+        return results
+
+    def _dispatch(self, user, ticket, channel, destination, subject, body) -> dict:
+        sender = self.email_sender if channel == "email" else self.sms_sender
+        configured = (smtp_configured(self.env) if channel == "email"
+                      else twilio_configured(self.env))
+        if sender is None and not configured:
+            status, detail = "logged", f"{channel} not configured; shown in app outbox"
+            log.info("notification logged channel=%s ticket=%s", channel, ticket["id"])
+        else:
+            try:
+                if sender is not None:
+                    sender(destination, subject, body) if channel == "email" \
+                        else sender(destination, body)
+                elif channel == "email":
+                    send_email(destination, subject, body, self.env)
+                else:
+                    send_sms(destination, body, self.env)
+                status, detail = "sent", ""
+            except Exception as exc:  # never fail the ticket because of notify
+                status, detail = "failed", f"{type(exc).__name__}: {exc}"[:300]
+                log.warning("notification failed channel=%s ticket=%s", channel, ticket["id"])
+        return self.store.add_notification(
+            user["id"], ticket["id"], channel, destination, subject, body, status, detail)

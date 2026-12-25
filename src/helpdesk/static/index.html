@@ -5,7 +5,7 @@
 <title>IT Pilot — IT Helpdesk | Faris Ali Javed</title>
 <meta name="description" content="IT Pilot: secure IT helpdesk with smart ticket triage, suggested solutions, assistant, statistics and email/phone updates. By Faris Ali Javed.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b3b8f'/%3E%3Cpath d='M10 32 54 12 40 52 31 38Z' fill='white'/%3E%3Cpath d='M31 38 54 12' stroke='%2314b8a6' stroke-width='4'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/styles.css?v=video-frame-1">
 </head>
 <body>
 <a class="skip" href="#main">Skip to main content</a>
@@ -70,12 +70,14 @@
       <div id="queueRecent" class="mini-list"></div>
       <p class="hint">Real counts from the live database, refreshed every 5 seconds. Recent tickets are anonymised.</p>
     </section>
-    <section class="card reveal" aria-labelledby="demoTitle">
+    <section class="card reveal demo-card" aria-labelledby="demoTitle">
       <h2 id="demoTitle">See IT Pilot in action</h2>
-      <video id="demoVideo" controls preload="metadata" playsinline webkit-playsinline src="/demo-video.mp4" style="width:100%;border-radius:14px;background:#061840" aria-label="IT Pilot demo presentation video"></video>
-      <div class="row"><button class="btn primary" type="button" id="loadDemo">▶ Play demo video</button>
+      <div class="demo-video-wrap">
+        <video id="demoVideo" class="demo-video" controls preload="metadata" playsinline webkit-playsinline poster="/static/demo-poster.svg" src="/demo-video.mp4" aria-label="IT Pilot demo presentation video"></video>
+      </div>
+      <div class="row demo-actions"><button class="btn primary" type="button" id="loadDemo">▶ Play demo video</button>
       <a class="btn ghost" href="https://www.linkedin.com/feed/update/urn:li:activity:7542354540491255808/" target="_blank" rel="noopener">Watch on LinkedIn</a></div>
-      <p class="hint">44-second demo presentation with voice: secure tickets, smart triage, assistant, statistics and email/phone updates.</p>
+      <p class="hint demo-hint">44-second demo presentation with voice: secure tickets, smart triage, assistant, statistics and email/phone updates.</p>
     </section>
     <section class="card reveal" aria-labelledby="pubAssistantTitle">
       <h2 id="pubAssistantTitle">Ask the IT Pilot assistant</h2>

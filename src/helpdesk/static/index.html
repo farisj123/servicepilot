@@ -2,74 +2,204 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI IT Helpdesk Assistant — Faris Ali Javed</title>
-<meta name="description" content="Secure, explainable AI IT helpdesk: login, submit tickets, AI triage, suggested solutions, email and SMS updates.">
+<title>IT Pilot — IT Helpdesk | Faris Ali Javed</title>
+<meta name="description" content="IT Pilot: secure IT helpdesk with smart ticket triage, suggested solutions, assistant, statistics and email/phone updates. By Faris Ali Javed.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b3b8f'/%3E%3Cpath d='M10 32 54 12 40 52 31 38Z' fill='white'/%3E%3Cpath d='M31 38 54 12' stroke='%2314b8a6' stroke-width='4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to main content</a>
 <header class="topbar">
-  <div class="brand"><span class="logo" aria-hidden="true">AI</span>
-    <div><strong>AI IT Helpdesk</strong><small>Explainable triage · human oversight</small></div></div>
-  <nav aria-label="Account">
+  <a class="brand" href="#" data-nav="home" aria-label="IT Pilot home">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+    <span><strong>IT Pilot</strong><small>IT Helpdesk</small></span>
+  </a>
+  <nav class="topnav" aria-label="Main">
+    <button type="button" data-nav="home">Home</button>
+    <button type="button" data-nav="contact">Contact us</button>
+    <span class="security-badge" title="Hashed passwords, CSRF protection, rate limiting, security headers">🛡 Security level: Strong</span>
+    <span id="clock" class="clock" aria-live="off"></span>
     <span id="who" class="who"></span>
     <button id="logout" class="btn ghost hidden" type="button">Log out</button>
   </nav>
 </header>
 
 <main id="main">
-  <!-- Auth -->
-  <section id="authView" class="auth-wrap" aria-labelledby="authTitle">
+<!-- ================= PUBLIC ================= -->
+<div id="publicView">
+  <section class="page" data-page="home">
     <div class="hero">
-      <h1 id="authTitle">IT support that explains itself.</h1>
-      <p>Log in, describe your issue, and the assistant classifies it, suggests a
-      safe first-line fix with evidence, tracks it as a ticket, and emails/texts
-      you when it is created and solved. Security issues go straight to a human.</p>
-      <ul class="ticks">
-        <li>Secure login &amp; signup (hashed passwords, CSRF, rate limiting)</li>
-        <li>AI category, priority, confidence &amp; suggested solution</li>
-        <li>Ticket history, search, status badges, dashboard stats</li>
-        <li>Email + SMS updates, with in-app notification outbox</li>
-      </ul>
-    </div>
-    <div class="card auth-card">
-      <div class="tabs" role="tablist" aria-label="Login or signup">
-        <button id="tabLogin" role="tab" aria-selected="true" class="tab active" type="button">Log in</button>
-        <button id="tabSignup" role="tab" aria-selected="false" class="tab" type="button">Sign up</button>
+      <div class="hero-copy reveal">
+        <p class="eyebrow">✈ IT Pilot · IT Helpdesk</p>
+        <h1>IT support that <span class="grad">explains itself.</span></h1>
+        <p class="lead">Raise a ticket and IT Pilot classifies it instantly — category, priority and confidence with evidence — suggests a safe first-line fix, tracks it to solved, and updates you by email and phone. Security issues go straight to a human analyst.</p>
+        <div class="row">
+          <button class="btn primary big" type="button" data-nav="signup">Create account</button>
+          <button class="btn big" type="button" data-nav="signin">Sign in</button>
+        </div>
+        <ul class="ticks">
+          <li>Secure sign-in, sign-up and account recovery</li>
+          <li>Priorities: Basic · Medium · Urgent · Critical</li>
+          <li>Assistant for IT questions, live statistics graph</li>
+          <li>Email &amp; phone updates on every status change</li>
+        </ul>
       </div>
+      <div class="hero-card reveal" aria-hidden="true">
+        <div class="mock-head"><svg class="logo sm" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg><strong>IT Pilot dashboard</strong><span class="live-dot"></span> Live</div>
+        <div class="mock-stats"><div><strong id="mockTotal">–</strong><span>Tickets</span></div><div><strong id="mockOpen">–</strong><span>Open</span></div><div><strong id="mockSolved">–</strong><span>Solved</span></div></div>
+        <div class="mock-ticket float"><span class="badge Critical">Critical</span><span class="badge cat">Network</span><p>Office Wi-Fi is down — routed with evidence and a suggested fix.</p></div>
+        <div class="mock-ticket float d1"><span class="badge Medium">Medium</span><span class="badge cat">Microsoft 365</span><p>Outlook will not open — try Outlook on the web first.</p></div>
+        <div class="mock-ticket float d2"><span class="badge Basic">Basic</span><span class="badge solved">Solved</span><p>User updated by email and phone. ✓</p></div>
+      </div>
+    </div>
+    <div class="features">
+      <article class="card reveal"><h3>🎯 Smart triage</h3><p>Every ticket is classified with matched-keyword evidence, so you can see exactly why it got its category and priority.</p></article>
+      <article class="card reveal"><h3>🛡 Security level: Strong</h3><p>Hashed passwords, CSRF protection, rate limiting, secure session cookies and security headers on every page.</p></article>
+      <article class="card reveal"><h3>💬 Assistant</h3><p>Ask IT questions in plain English. The assistant answers with a suggested fix and can raise a ticket for you.</p></article>
+      <article class="card reveal"><h3>📊 Live statistics</h3><p>Real ticket graphs — created vs solved, by priority and by category — refreshed from the live database.</p></article>
+      <article class="card reveal"><h3>✉️ Email &amp; phone updates</h3><p>Registered users are notified when a ticket is created and when its status changes.</p></article>
+      <article class="card reveal"><h3>🌦 Weather where you work</h3><p>Live weather for your town or city, Nottingham by default, changeable any time.</p></article>
+    </div>
+    <div class="features">
+      <article class="card reveal"><h3>⭐ Google reviews</h3><p>IT Pilot does not have a Google listing yet, so no rating is shown here. Real reviews only — nothing invented.</p></article>
+      <article class="card reveal"><h3>⭐ Trustpilot reviews</h3><p>IT Pilot does not have a Trustpilot profile yet, so no rating is shown here. Registered users can leave a real review inside IT Pilot.</p></article>
+    </div>
+    <section class="card weather-card reveal" aria-labelledby="weatherTitlePub">
+      <h2 id="weatherTitlePub">Weather update</h2>
+      <div class="weather" data-weather></div>
+      <form class="row weather-form"><label class="sr-only" for="cityPub">Town or city</label>
+        <input id="cityPub" type="text" placeholder="Town or city, e.g. Derby" autocomplete="off">
+        <button class="btn" type="submit">Change city</button></form>
+    </section>
+  </section>
+
+  <section class="page hidden" data-page="signin">
+    <div class="auth-wrap"><div class="card auth-card reveal">
+      <svg class="logo lg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+      <h1>Sign in to IT Pilot</h1>
       <form id="loginForm" novalidate>
         <label>Email <input name="email" type="email" autocomplete="email" required></label>
         <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-        <button class="btn primary wide" type="submit">Log in</button>
+        <button class="btn primary wide" type="submit">Sign in</button>
       </form>
-      <form id="signupForm" class="hidden" novalidate>
+      <p class="hint"><button class="linklike" type="button" data-nav="forgot">Forgot password?</button> ·
+      New here? <button class="linklike" type="button" data-nav="signup">Create account</button></p>
+      <p id="loginError" class="error" role="alert"></p>
+    </div></div>
+  </section>
+
+  <section class="page hidden" data-page="signup">
+    <div class="auth-wrap"><div class="card auth-card reveal">
+      <svg class="logo lg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+      <h1>Create your account</h1>
+      <form id="signupForm" novalidate>
         <label>Full name <input name="name" autocomplete="name" required minlength="2" maxlength="80"></label>
         <label>Email <input name="email" type="email" autocomplete="email" required></label>
-        <label>Phone for SMS updates (optional, international)
-          <input name="phone" type="tel" autocomplete="tel" placeholder="+447435692674"></label>
-        <label>Password <input name="password" type="password" autocomplete="new-password" required
-          aria-describedby="pwHint"></label>
+        <label>Phone for updates (optional, international)
+          <input name="phone" type="tel" autocomplete="tel" placeholder="+447700900123"></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" required aria-describedby="pwHint"></label>
         <p id="pwHint" class="hint">10+ characters with upper, lower case and a number.</p>
         <button class="btn primary wide" type="submit">Create account</button>
       </form>
-      <p id="authError" class="error" role="alert"></p>
-    </div>
+      <p class="hint">Already registered? <button class="linklike" type="button" data-nav="signin">Sign in</button></p>
+      <p id="signupError" class="error" role="alert"></p>
+    </div></div>
   </section>
 
-  <!-- Dashboard -->
-  <section id="appView" class="hidden" aria-labelledby="dashTitle">
-    <h1 id="dashTitle" class="sr-only">Helpdesk dashboard</h1>
-    <div class="stats" id="stats" aria-live="polite"></div>
+  <section class="page hidden" data-page="forgot">
+    <div class="auth-wrap"><div class="card auth-card reveal">
+      <h1>Forgot password</h1>
+      <p>Password recovery codes are sent automatically to your registered email and phone in the full IT Pilot service. On this live code version, recovery is handled by the admin so your account stays secure.</p>
+      <p>Contact the admin, <strong>Faris Ali Javed</strong>, at
+      <a href="mailto:farisjaved31@gmail.com">farisjaved31@gmail.com</a> from your registered email and your password will be reset for you.</p>
+      <button class="btn primary wide" type="button" data-nav="signin">Back to sign in</button>
+    </div></div>
+  </section>
 
-    <div class="layout">
-      <div class="col">
-        <section class="card" aria-labelledby="newTicketTitle">
-          <h2 id="newTicketTitle">Submit a ticket</h2>
+  <section class="page hidden" data-page="contact">
+    <div class="card contact-card reveal">
+      <svg class="logo lg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+      <h1>Contact us</h1>
+      <h2>Admin</h2>
+      <p><strong>Faris Ali Javed</strong> — Admin, IT Pilot<br>
+      MSc Information Technology, University of Derby · ITIL Foundation v5</p>
+      <div class="row">
+        <a class="btn primary" href="mailto:farisjaved31@gmail.com">✉️ Email the admin</a>
+        <a class="btn" href="https://www.linkedin.com/in/faris-a-javed/" target="_blank" rel="noopener">LinkedIn profile</a>
+        <a class="btn ghost" href="/docs">API docs</a>
+      </div>
+      <p class="hint">Email: farisjaved31@gmail.com · LinkedIn: linkedin.com/in/faris-a-javed</p>
+    </div>
+  </section>
+</div>
+
+<!-- ================= APP ================= -->
+<div id="appView" class="hidden">
+  <div class="shell">
+    <aside class="sidebar left" aria-label="IT Pilot menu">
+      <div class="side-brand">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+        <span><strong>IT Pilot</strong><small>IT Helpdesk</small></span>
+      </div>
+      <nav class="side-nav">
+        <button type="button" data-page-btn="overview">🏠 Overview</button>
+        <button type="button" data-page-btn="new">➕ New ticket</button>
+        <button type="button" data-page-btn="tickets">🎫 Tickets</button>
+        <button type="button" data-page-btn="assistant">💬 Assistant</button>
+        <button type="button" data-page-btn="updates">✉️ Updates</button>
+        <button type="button" data-page-btn="users">👥 Registered users</button>
+        <button type="button" data-page-btn="profile">👤 Profile &amp; security</button>
+        <button type="button" data-page-btn="contact-app">📇 Contact us</button>
+      </nav>
+      <p class="security-badge side">🛡 Security level: Strong</p>
+    </aside>
+
+    <div class="content">
+      <section class="page" data-page="overview">
+        <h1>Overview</h1>
+        <div class="stats" id="stats" aria-live="polite"></div>
+        <section class="card" aria-labelledby="graphTitle">
+          <div class="row spread"><h2 id="graphTitle">Ticket statistics</h2>
+            <div class="row" role="group" aria-label="Graph view">
+              <button class="btn small" type="button" data-graph="days">Created vs solved · 14 days</button>
+              <button class="btn small ghost" type="button" data-graph="priority">By priority</button>
+              <button class="btn small ghost" type="button" data-graph="category">By category</button>
+            </div></div>
+          <canvas id="graph" width="900" height="320" aria-label="Ticket statistics graph" role="img"></canvas>
+          <p id="graphNote" class="hint" aria-live="polite"></p>
+        </section>
+        <section class="card" aria-labelledby="reviewsTitle">
+          <h2 id="reviewsTitle">Reviews</h2>
+          <div class="features">
+            <article class="card"><h3>⭐ Google reviews</h3><p class="hint">No Google listing yet — no invented rating.</p></article>
+            <article class="card"><h3>⭐ Trustpilot reviews</h3><p class="hint">No Trustpilot profile yet — no invented rating.</p></article>
+          </div>
+          <div id="reviewsList"></div>
+          <form id="reviewForm">
+            <label>Your rating
+              <select id="reviewRating"><option value="5">★★★★★ 5</option><option value="4">★★★★ 4</option>
+              <option value="3">★★★ 3</option><option value="2">★★ 2</option><option value="1">★ 1</option></select></label>
+            <label>Your review <textarea id="reviewText" rows="3" maxlength="1000" placeholder="How did IT Pilot help you?"></textarea></label>
+            <button class="btn primary" type="submit">Leave review</button>
+            <p id="reviewError" class="error" role="alert"></p>
+          </form>
+        </section>
+        <section class="card" aria-labelledby="weatherTitleApp">
+          <h2 id="weatherTitleApp">Weather where you operate</h2>
+          <div class="weather" data-weather></div>
+          <form class="row weather-form"><label class="sr-only" for="cityApp">Town or city</label>
+            <input id="cityApp" type="text" placeholder="Town or city, e.g. Derby" autocomplete="off">
+            <button class="btn" type="submit">Change city</button></form>
+        </section>
+      </section>
+
+      <section class="page hidden" data-page="new">
+        <h1>New ticket</h1>
+        <section class="card">
           <label for="ticket">Describe the IT issue</label>
-          <textarea id="ticket" rows="4" maxlength="2000"
-            placeholder="e.g. The office Wi-Fi is down and nobody can work"></textarea>
+          <textarea id="ticket" rows="5" maxlength="2000" placeholder="e.g. The office Wi-Fi is down and nobody can work"></textarea>
           <div class="row">
-            <button id="submitTicket" class="btn primary" type="button">Submit &amp; get AI solution</button>
+            <button id="submitTicket" class="btn primary" type="button">Submit ticket</button>
             <select id="sample" aria-label="Try a sample ticket">
               <option value="">Try a sample…</option>
               <option>I forgot my password and cannot log in to Microsoft 365</option>
@@ -81,43 +211,107 @@
           <p id="ticketError" class="error" role="alert"></p>
           <div id="result" class="result hidden" aria-live="polite"></div>
         </section>
+      </section>
 
-        <section class="card" aria-labelledby="chatTitle">
-          <h2 id="chatTitle">AI assistant</h2>
-          <div id="chatLog" class="chat" aria-live="polite" aria-label="Assistant chat"></div>
-          <label for="chatInput">Ask an IT question</label>
-          <div class="row">
-            <input id="chatInput" type="text" maxlength="2000" placeholder="e.g. Outlook will not open">
-            <button id="chatSend" class="btn" type="button">Ask</button>
-            <button id="chatTicket" class="btn ghost" type="button">Ask + create ticket</button>
-          </div>
-        </section>
-      </div>
-
-      <div class="col">
-        <section class="card" aria-labelledby="historyTitle">
-          <h2 id="historyTitle">Ticket history</h2>
+      <section class="page hidden" data-page="tickets">
+        <h1>Tickets</h1>
+        <section class="card">
           <div class="row filters">
             <input id="search" type="search" placeholder="Search tickets…" aria-label="Search tickets">
             <select id="statusFilter" aria-label="Filter by status">
-              <option value="">All statuses</option><option value="open">Open</option>
-              <option value="solved">Solved</option>
+              <option value="">All statuses</option><option value="open">Open</option><option value="solved">Solved</option>
+            </select>
+            <select id="priorityFilter" aria-label="Filter by priority">
+              <option value="">All priorities</option><option>Basic</option><option>Medium</option><option>Urgent</option><option>Critical</option>
             </select>
             <button id="refresh" class="btn ghost" type="button">Refresh</button>
           </div>
           <div id="tickets" class="tickets"></div>
         </section>
-        <section class="card" aria-labelledby="notifTitle">
-          <h2 id="notifTitle">Notifications</h2>
-          <p class="hint">Email/SMS sent when configured; otherwise logged here.</p>
+      </section>
+
+      <section class="page hidden" data-page="assistant">
+        <h1>Assistant</h1>
+        <section class="card">
+          <div class="assistant-head">
+            <svg class="logo sm" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+            <p>Ask an IT question. I answer with evidence and a suggested fix, and I can raise a ticket for you.</p>
+          </div>
+          <div id="chatLog" class="chat" aria-live="polite" aria-label="Assistant chat"></div>
+          <label for="chatInput">Your question</label>
+          <div class="row">
+            <input id="chatInput" type="text" maxlength="2000" placeholder="e.g. Outlook will not open">
+            <button id="chatSend" class="btn primary" type="button">Ask</button>
+            <button id="chatTicket" class="btn ghost" type="button">Ask + create ticket</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="page hidden" data-page="updates">
+        <h1>Updates</h1>
+        <section class="card">
+          <p class="hint">Email and phone updates for your tickets. Sent when a provider is configured; otherwise logged here in your outbox.</p>
           <div id="notifications" class="notifications"></div>
         </section>
-      </div>
+      </section>
+
+      <section class="page hidden" data-page="users">
+        <h1>Registered users</h1>
+        <section class="card">
+          <div class="stats"><div class="stat"><span>Total registered users</span><strong id="totalUsers">–</strong></div></div>
+          <div id="usersList"></div>
+          <p id="usersNote" class="hint"></p>
+        </section>
+      </section>
+
+      <section class="page hidden" data-page="profile">
+        <h1>Profile &amp; security</h1>
+        <section class="card">
+          <div id="profileBox"></div>
+          <p class="security-badge">🛡 Security level: Strong</p>
+          <ul class="ticks">
+            <li>Password stored hashed (PBKDF2), never in plain text</li>
+            <li>CSRF protection on every change</li>
+            <li>Secure, HttpOnly session cookie · rate limiting</li>
+            <li>Your tickets are private to your account</li>
+          </ul>
+        </section>
+      </section>
+
+      <section class="page hidden" data-page="contact-app">
+        <h1>Contact us</h1>
+        <section class="card">
+          <h2>Admin</h2>
+          <p><strong>Faris Ali Javed</strong> — Admin, IT Pilot</p>
+          <div class="row">
+            <a class="btn primary" href="mailto:farisjaved31@gmail.com">✉️ Email the admin</a>
+            <a class="btn" href="https://www.linkedin.com/in/faris-a-javed/" target="_blank" rel="noopener">LinkedIn profile</a>
+          </div>
+        </section>
+      </section>
     </div>
-  </section>
+
+    <aside class="sidebar right" aria-label="At a glance">
+      <section class="card mini"><h2>Priority breakdown</h2><div id="priorityBox"></div></section>
+      <section class="card mini"><h2>Quick actions</h2>
+        <button class="btn primary wide" type="button" data-page-btn="new">➕ New ticket</button>
+        <button class="btn wide" type="button" data-page-btn="assistant">💬 Ask assistant</button>
+        <button class="btn ghost wide" type="button" id="refreshSide">↻ Refresh live data</button>
+      </section>
+      <section class="card mini"><h2>Latest updates</h2><div id="latestUpdates"></div></section>
+      <section class="card mini"><h2>Weather</h2><div class="weather" data-weather></div></section>
+    </aside>
+  </div>
+</div>
 </main>
-<footer>Built by Faris Ali Javed · MSc Information Technology, University of Derby ·
-ITIL Foundation v5 · <a href="/docs">API docs</a> · © 2026 Faris Ali Javed</footer>
+
+<footer>
+  <svg class="logo sm" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0b3b8f"/><path d="M10 32 54 12 40 52 31 38Z" fill="#fff"/><path d="M31 38 54 12" stroke="#14b8a6" stroke-width="4" fill="none"/></svg>
+  <span>IT Pilot — IT Helpdesk · Built by Faris Ali Javed · MSc Information Technology, University of Derby · ITIL Foundation v5 ·
+  <a href="mailto:farisjaved31@gmail.com">farisjaved31@gmail.com</a> ·
+  <a href="https://www.linkedin.com/in/faris-a-javed/" target="_blank" rel="noopener">LinkedIn</a> ·
+  <a href="/docs">API docs</a> · © 2026 Faris Ali Javed</span>
+</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

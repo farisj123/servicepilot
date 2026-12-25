@@ -21,7 +21,7 @@ from .auth import (DUMMY_HASH, new_token, normalise_email, normalise_phone,
                    verify_password)
 from .assistant import answer as assistant_answer
 from .classifier import classify_ticket
-from .notify import Notifier
+from .notify import Notifier, meta_status
 from .store import SESSION_HOURS, Store
 
 STATIC = Path(__file__).parent / "static"
@@ -175,6 +175,11 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                             media_type="video/mp4", headers=headers)
         return Response(content=data, media_type="video/mp4", headers=headers)
 
+    @app.get("/api/meta-status", tags=["system"])
+    def meta_api_status():
+        """Meta APIs integration status (env presence only, never fake)."""
+        return {"meta_apis": meta_status(env)}
+
     @app.get("/api/queue", tags=["system"])
     def queue():
         return store.queue_status()
@@ -262,7 +267,8 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         return {"status": "ok", "message": generic,
                 "delivery": delivery["status"], "detail": delivery["detail"],
                 "sms_delivery": delivery.get("sms_status"),
-                "sms_detail": delivery.get("sms_detail")}
+                "sms_detail": delivery.get("sms_detail"),
+                "whatsapp_delivery": delivery.get("whatsapp_status")}
 
     @app.post("/api/auth/reset-password", tags=["auth"])
     def reset_password(req: ResetPasswordRequest, request: Request):

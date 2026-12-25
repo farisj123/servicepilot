@@ -152,7 +152,8 @@ class Notifier:
 
     def _dispatch(self, user, ticket, channel, destination, subject, body) -> dict:
         sender = self.email_sender if channel == "email" else self.sms_sender
-        configured = (smtp_configured(self.env) if channel == "email"
+        configured = ((smtp_configured(self.env) or brevo_configured(self.env)
+                       or self.brevo_sender is not None) if channel == "email"
                       else twilio_configured(self.env))
         if sender is None and not configured:
             status, detail = "logged", f"{channel} not configured; shown in app outbox"
@@ -162,13 +163,59 @@ class Notifier:
                 if sender is not None:
                     sender(destination, subject, body) if channel == "email" \
                         else sender(destination, body)
+                elif channel == "email" and self.brevo_sender is not None:
+                    self.brevo_sender(destination, subject, body)
+                elif channel == "email" and brevo_configured(self.env):
+                    send_brevo_email(destination, subject, body, self.env)
                 elif channel == "email":
                     send_email(destination, subject, body, self.env)
                 else:
                     send_sms(destination, body, self.env)
-                status, detail = "sent", ""
+                status, detail = "sent", ("Sent via Brevo API" if channel=="email" and (brevo_configured(self.env) or self.brevo_sender is not None) else "")
             except Exception as exc:  # never fail the ticket because of notify
                 status, detail = "failed", f"{type(exc).__name__}: {exc}"[:300]
                 log.warning("notification failed channel=%s ticket=%s", channel, ticket["id"])
         return self.store.add_notification(
-            user["id"], ticket["id"], channel, destination, subject, body, status, detail)
+            user["id"], ticket["id"] or None, channel, destination, subject, body, status, detail)
+
+    def retry_notification(self, row: dict) -> dict:
+        """Re-dispatch an existing outbox row; update its status honestly.
+        SMS without a provider stays 'logged' — never claimed sent."""
+        channel, destination = row["channel"], row["destination"]
+        subject, body = row["subject"], row["body"]
+        if "recovery code" in subject.lower():
+            return self.store.update_notification(row["id"], row["status"],
+                "Recovery codes cannot be retried; request a new code.")
+        sender = self.email_sender if channel == "email" else self.sms_sender
+        configured = ((smtp_configured(self.env) or brevo_configured(self.env)
+                       or self.brevo_sender is not None) if channel == "email"
+                      else twilio_configured(self.env))
+        if sender is None and not configured:
+            return self.store.update_notification(row["id"], "logged",
+                f"{channel} not configured; shown in app outbox")
+        try:
+            if sender is not None:
+                sender(destination, subject, body) if channel == "email" else sender(destination, body)
+            elif channel == "email" and self.brevo_sender is not None:
+                self.brevo_sender(destination, subject, body)
+            elif channel == "email" and brevo_configured(self.env):
+                send_brevo_email(destination, subject, body, self.env)
+            elif channel == "email":
+                send_email(destination, subject, body, self.env)
+            else:
+                send_sms(destination, body, self.env)
+            return self.store.update_notification(row["id"], "sent",
+                "Sent via Brevo API" if channel == "email" and (brevo_configured(self.env) or self.brevo_sender is not None) else "")
+        except Exception as exc:
+            return self.store.update_notification(row["id"], "failed", f"{type(exc).__name__}: {exc}")
+
+    def test_delivery(self, user: dict) -> list[dict]:
+        fake = {"id": 0, "category": "Test", "priority": "Medium", "status": "open"}
+        subject = "IT Pilot test update"
+        body = (f"Hello {user['name']},\n\nThis is a test email from IT Pilot. "
+                "Ticket updates will arrive like this.\n\n— IT Pilot (Faris Ali Javed)")
+        results = [self._dispatch(user, fake, "email", user["email"], subject, body)]
+        if user.get("phone"):
+            results.append(self._dispatch(user, fake, "sms", user["phone"], subject,
+                                         "IT Pilot test text. Ticket updates will arrive like this."))
+        return results

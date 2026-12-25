@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS reviews(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
   text TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS password_resets(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  code_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0, used_at TEXT,
+  created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachments(
   id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
   user_id INTEGER NOT NULL REFERENCES users(id),
@@ -138,6 +143,48 @@ class Store:
                 "email": row["email"], "phone": row["phone"],
                 "role": row["role"] if "role" in row.keys() else "user"}
         return user, dict(row)
+
+    # --- password recovery --------------------------------------------------
+    def create_password_reset(self, user_id: int, code: str,
+                              minutes: int = 30) -> dict:
+        now = _now()
+        with self._lock, self._conn:
+            # Only the newest code is valid.
+            self._conn.execute(
+                "UPDATE password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL",
+                (now.isoformat(), user_id))
+            cur = self._conn.execute(
+                "INSERT INTO password_resets(user_id,code_hash,expires_at,created_at)"
+                " VALUES(?,?,?,?)",
+                (user_id, hash_password(code),
+                 (now + timedelta(minutes=minutes)).isoformat(), now.isoformat()))
+        row = self._conn.execute(
+            "SELECT * FROM password_resets WHERE id=?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+
+    def latest_password_reset(self, user_id: int) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM password_resets WHERE user_id=? AND used_at IS NULL"
+            " ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def record_reset_attempt(self, reset_id: int) -> int:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE password_resets SET attempts=attempts+1 WHERE id=?", (reset_id,))
+        return self._conn.execute(
+            "SELECT attempts FROM password_resets WHERE id=?", (reset_id,)).fetchone()[0]
+
+    def complete_password_reset(self, reset_id: int, user_id: int,
+                                new_password: str) -> None:
+        now = _now().isoformat()
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                (hash_password(new_password), user_id))
+            self._conn.execute(
+                "UPDATE password_resets SET used_at=? WHERE id=?", (now, reset_id))
+            self._conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
 
     def delete_session(self, token: str | None) -> None:
         if token:

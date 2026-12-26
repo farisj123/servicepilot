@@ -97,7 +97,8 @@ async function authSubmit(formId, path, errorId) {
       if (banner) banner.textContent = "✅ " + d.message;
     } }
   catch (e) {
-    $(errorId).textContent = e.message;
+    $(errorId).textContent = e.message + (path.includes("login")
+      ? " If you registered before, you are already registered — sign in with the same email, or use forgot password. Do not register again." : "");
     if (/already registered/i.test(e.message)) {
       const out = $("checkEmailResult");
       if (out) { out.replaceChildren();

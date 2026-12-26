@@ -9,7 +9,7 @@ security headers, no secrets in code (.env.example / docs/SECURITY.md).
 """
 from __future__ import annotations
 import base64, binascii, os, re, secrets, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -336,8 +336,19 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         return {"status": "logged_out"}
 
     @app.get("/api/auth/me", tags=["auth"])
-    def me(request: Request):
-        user, _ = require_user(request); return {"user": user}
+    def me(request: Request, response: Response):
+        user, session = require_user(request)
+        # Sliding remember-me: renew the 30-day session when it is over a
+        # day old, so returning users stay signed in and never need to
+        # register again. Account itself is permanent in Postgres.
+        try:
+            created = datetime.fromisoformat(session["created_at"])
+            if datetime.now(timezone.utc) - created > timedelta(days=1):
+                store.delete_session(request.cookies.get(SESSION_COOKIE))
+                return start_session(response, user)
+        except Exception:
+            pass
+        return {"user": user}
 
     @app.patch("/api/admin/users/{user_id}/role", tags=["admin"])
     def set_role(user_id: int, req: RoleRequest, request: Request):

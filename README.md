@@ -23,6 +23,13 @@ It classifies an incoming IT ticket, estimates priority, suggests a first-line r
   solution, ticket is saved `open`, mark it `solved`, full history kept
 - **Email + SMS updates** — on ticket created/solved via SMTP/Twilio env config,
   otherwise logged to the in-app notification outbox
+- **Free unlimited Web Push + Telegram updates** — browser notifications
+  (VAPID; keys generated once server-side and stored in the database if
+  `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` env vars are absent) via the
+  **Enable notifications** button in Profile & security, plus Telegram
+  Bot API messages when `TELEGRAM_BOT_TOKEN` is set and the user links
+  their chat ID in Profile. Ticket created/solved/reopened and recovery
+  codes go to subscribed devices. No per-message charge on either.
 - **AI chat assistant** — answers IT questions with evidence, can create a ticket
   from chat, refuses unsafe requests, routes security issues to a human
 - **Professional responsive dashboard** — ticket cards, status/priority badges, accessible

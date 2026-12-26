@@ -45,6 +45,7 @@ class AuthTicketTests(unittest.TestCase):
         r = self.signup(); self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual(r.json()["user"]["role"], "user")
         self.assertIn("httponly", r.headers["set-cookie"].lower())
+        self.assertIn("max-age=2592000", r.headers["set-cookie"].lower())  # 30-day remember
         self.assertEqual(self.client.get("/api/auth/me").status_code, 200)
         self.assertEqual(self.client.post("/api/auth/logout",
             headers=self.auth_headers(), json={}).status_code, 200)

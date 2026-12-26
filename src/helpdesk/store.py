@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .auth import hash_password, new_token, normalise_email, token_hash
 
-SESSION_HOURS = 12
+SESSION_HOURS = 24 * 30  # remember sign-in for 30 days (persistent cookie + DB session)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(

@@ -13,7 +13,8 @@ class SpaceFeatureTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.sent = []
         self.client = TestClient(create_app(
-            db_path=str(Path(self.tmp.name) / "t.db"), env={},
+            db_path=str(Path(self.tmp.name) / "t.db"),
+            env={"HELPDESK_ADMIN_EMAILS": "admin@example.com"},
             brevo_sender=lambda to, s, b: self.sent.append((to, s))))
         h = {"X-CSRF-Token": self.client.get("/api/auth/csrf").json()["csrf_token"]}
         self.client.post("/api/auth/signup", headers=h, json={
@@ -52,8 +53,18 @@ class SpaceFeatureTests(unittest.TestCase):
         self.assertEqual(email["status"], "sent")          # Brevo sender used
         self.assertEqual(sms["status"], "logged")          # no SMS provider, honest
         tid = r.json()["ticket"]["id"]
-        self.client.patch(f"/api/tickets/{tid}", headers=self.headers,
+        # owner cannot solve; admin solves; owner reopens
+        denied = self.client.patch(f"/api/tickets/{tid}", headers=self.headers,
                           json={"status": "solved"})
+        self.assertEqual(denied.status_code, 403)
+        admin = TestClient(self.client.app)
+        h = {"X-CSRF-Token": admin.get("/api/auth/csrf").json()["csrf_token"]}
+        admin.post("/api/auth/signup", headers=h, json={
+            "name": "Admin User", "email": "admin@example.com",
+            "phone": "", "password": "StrongPass123"})
+        ah = {"X-CSRF-Token": admin.cookies.get("helpdesk_csrf")}
+        self.assertEqual(admin.patch(f"/api/tickets/{tid}", headers=ah,
+                          json={"status": "solved"}).status_code, 200)
         self.client.patch(f"/api/tickets/{tid}", headers=self.headers,
                           json={"status": "open"})        # reopen also notifies
         subjects = [s for _, s in self.sent]

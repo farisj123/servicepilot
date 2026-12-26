@@ -300,17 +300,22 @@ function ticketCard(t) {
     el("p", "Suggested solution: " + t.suggested_resolution),
     el("p", `Confidence ${Math.round(t.confidence * 100)}% · ${fmtDate(t.created_at)}` +
       ((t.matched_keywords || []).length ? " · Evidence: " + t.matched_keywords.join(", ") : "")));
-  const btn = el("button", t.status === "open" ? "Mark solved" : "Reopen", "btn small");
-  btn.type = "button";
-  btn.onclick = async () => {
-    btn.disabled = true;
-    try {
-      await api(`/api/tickets/${t.id}`, { method: "PATCH",
-        body: JSON.stringify({ status: t.status === "open" ? "solved" : "open" }) });
-      refreshAll();
-    } catch (e) { btn.disabled = false; alert(e.message); }
-  };
-  card.append(btn);
+  const staff = currentUser && (currentUser.role === "admin" || currentUser.role === "agent");
+  if (staff || t.status !== "open") {
+    const btn = el("button", t.status === "open" ? "✅ Solve ticket (admin/agent)" : "Reopen", "btn small");
+    btn.type = "button";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/tickets/${t.id}`, { method: "PATCH",
+          body: JSON.stringify({ status: t.status === "open" ? "solved" : "open" }) });
+        refreshAll(); if (staff) loadAdmin();
+      } catch (e) { btn.disabled = false; alert(e.message); }
+    };
+    card.append(btn);
+  } else {
+    card.append(el("p", "🛠 An admin/agent will solve this ticket after fixing it. You will get an update.", "hint"));
+  }
   const attBox = el("div", "", "attachments");
   const file = document.createElement("input");
   file.type = "file"; file.accept = "image/png,image/jpeg,image/gif,image/webp,application/pdf,video/mp4,text/plain";
@@ -380,7 +385,7 @@ $("submitTicket").onclick = async () => {
       el("p", "Why: " + ([...(ticket.matched_keywords || []), ...(ticket.priority_reasons || [])].join(" · ") ||
         "low confidence — routed to a human")),
       el("p", ticket.route_to_human ? "Routed to a human analyst. You will be updated by email and phone."
-                                    : "You can mark it solved in Tickets if this fixes it."));
+                                    : "An admin/agent will solve it in Tickets after fixing it."));
     $("ticket").value = ""; refreshAll();
   } catch (e) { $("ticketError").textContent = e.message; }
   finally { $("submitTicket").disabled = false; }

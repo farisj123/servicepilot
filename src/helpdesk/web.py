@@ -385,6 +385,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         staff = user.get("role") in ("agent", "admin")
         before = store.get_ticket_any(ticket_id) if staff else store.get_ticket(user["id"], ticket_id)
         if not before: raise HTTPException(404, "Ticket not found.")
+        if req.status == "solved" and not staff:
+            raise HTTPException(403, "Only an admin or agent can solve tickets. "
+                                     "You can reopen a solved ticket if the issue returns.")
         ticket = (store.set_status_any(ticket_id, req.status) if staff
                   else store.set_ticket_status(user["id"], ticket_id, req.status))
         store.audit(user["id"], "ticket_status", f"ticket {ticket_id} -> {req.status}")

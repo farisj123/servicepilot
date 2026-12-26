@@ -20,7 +20,7 @@ It classifies an incoming IT ticket, estimates priority, suggests a first-line r
   HttpOnly session cookie, CSRF protection, rate limiting
 - **Roles** — user / agent / admin, dashboard stats, ticket search & filters, audit log
 - **Tickets that get solved** — submit an issue, AI classifies it and suggests a
-  solution, ticket is saved `open`, mark it `solved`, full history kept
+  solution, ticket is saved `open`; only an admin/agent can mark it `solved` (owner can reopen), full history kept
 - **Email + SMS updates** — on ticket created/solved via SMTP/Twilio env config,
   otherwise logged to the in-app notification outbox
 - **Free unlimited Web Push + Telegram updates** — browser notifications
@@ -49,7 +49,7 @@ Core classifier: pure Python 3.10+ standard library. Web app: FastAPI + vanilla 
 pip install -r requirements.txt
 cp .env.example .env   # optional: SMTP / Twilio / admin emails (never commit .env)
 PYTHONPATH=src uvicorn helpdesk.web:app --reload
-# open http://127.0.0.1:8000  → sign up, submit a ticket, mark it solved
+# open http://127.0.0.1:8000  → sign up, submit a ticket; an admin/agent solves it
 # API docs: http://127.0.0.1:8000/docs
 ```
 

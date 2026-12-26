@@ -82,8 +82,20 @@ class AuthTicketTests(unittest.TestCase):
         self.assertEqual(self.sent_email[0][0], "faris@example.com")
         self.assertEqual(len(self.sent_sms), 1)
         self.assertEqual(self.sent_sms[0][0], "+447435692674")
-        solved = self.client.patch(f"/api/tickets/{ticket['id']}",
+        # owner cannot solve own ticket
+        denied = self.client.patch(f"/api/tickets/{ticket['id']}",
             headers=self.auth_headers(), json={"status": "solved"})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(f"/api/tickets/{ticket['id']}").json()["ticket"]["status"], "open")
+        # admin solves it, owner is notified
+        admin = TestClient(self.client.app)
+        h = {"X-CSRF-Token": admin.get("/api/auth/csrf").json()["csrf_token"]}
+        admin.post("/api/auth/signup", headers=h, json={
+            "name": "Admin User", "email": "admin@example.com", "phone": "", "password": PW})
+        ah = {"X-CSRF-Token": admin.cookies.get("helpdesk_csrf")}
+        solved = admin.patch(f"/api/tickets/{ticket['id']}",
+            headers=ah, json={"status": "solved"})
+        self.assertEqual(solved.status_code, 200, solved.text)
         self.assertEqual(solved.json()["ticket"]["status"], "solved")
         self.assertIsNotNone(solved.json()["ticket"]["solved_at"])
         self.assertEqual(len(self.sent_email), 2)  # solved notification
@@ -95,6 +107,11 @@ class AuthTicketTests(unittest.TestCase):
         self.assertEqual((stats["total"], stats["solved"]), (1, 1))
         notifs = self.client.get("/api/notifications").json()["notifications"]
         self.assertEqual({n["status"] for n in notifs}, {"sent"})
+        # owner can reopen a solved ticket
+        reopened = self.client.patch(f"/api/tickets/{ticket['id']}",
+            headers=self.auth_headers(), json={"status": "open"})
+        self.assertEqual(reopened.status_code, 200)
+        self.assertEqual(reopened.json()["ticket"]["status"], "open")
 
     def test_outbox_logged_when_not_configured(self):
         app = create_app(db_path=str(Path(self.tmp.name) / "t2.db"), env={})
@@ -127,6 +144,15 @@ class AuthTicketTests(unittest.TestCase):
             "name": "Admin User", "email": "admin@example.com", "phone": "", "password": PW})
         self.assertEqual(r.json()["user"]["role"], "admin")
         self.assertEqual(len(admin.get("/api/tickets").json()["tickets"]), 1)
+        # agent (promoted by admin) can also solve tickets
+        users = admin.get("/api/users").json()["users"]
+        other_id = [u["id"] for u in users if u["email"] == "o@example.com"][0]
+        ah = {"X-CSRF-Token": admin.cookies.get("helpdesk_csrf")}
+        admin.patch(f"/api/admin/users/{other_id}/role", headers=ah, json={"role": "agent"})
+        oh = {"X-CSRF-Token": other.cookies.get("helpdesk_csrf")}
+        r = other.patch("/api/tickets/1", headers=oh, json={"status": "solved"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["ticket"]["status"], "solved")
         actions = {a["action"] for a in admin.get("/api/admin/audit").json()["audit"]}
         self.assertTrue({"signup", "ticket_created"} <= actions)
 

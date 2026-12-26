@@ -67,7 +67,7 @@ class SpaceFeatureTests(unittest.TestCase):
         r = self.client.post("/api/notifications/test", headers=self.headers, json={})
         self.assertEqual(r.status_code, 200)
         statuses = {n["channel"]: n["status"] for n in r.json()["notifications"]}
-        self.assertEqual(statuses, {"email": "sent", "sms": "logged"})
+        self.assertEqual(statuses, {"email": "sent", "sms": "logged", "web_push": "logged"})
 
 if __name__ == "__main__":
     unittest.main()

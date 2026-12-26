@@ -21,7 +21,8 @@ SESSION_HOURS = 12
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-  phone TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '', telegram_chat_id TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','agent','admin')),
   created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
@@ -56,6 +57,12 @@ CREATE TABLE IF NOT EXISTS password_resets(
 CREATE TABLE IF NOT EXISTS chat_messages(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   role TEXT NOT NULL CHECK(role IN ('user','assistant')), text TEXT NOT NULL,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS app_settings(
+  key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
   created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attachments(
   id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
@@ -125,6 +132,9 @@ class Store:
                 if "role" not in cols:
                     self._execute("ALTER TABLE users ADD COLUMN role"
                                   " TEXT NOT NULL DEFAULT 'user'")
+                if "telegram_chat_id" not in cols:
+                    self._execute("ALTER TABLE users ADD COLUMN"
+                                  " telegram_chat_id TEXT NOT NULL DEFAULT ''")
         else:
             self.path = str(path or "data/helpdesk.db")
             if self.path != ":memory:":
@@ -142,6 +152,10 @@ class Store:
                     self._execute(
                         "ALTER TABLE users ADD COLUMN role"
                         " TEXT NOT NULL DEFAULT 'user'")
+                if "telegram_chat_id" not in cols:
+                    self._execute(
+                        "ALTER TABLE users ADD COLUMN telegram_chat_id"
+                        " TEXT NOT NULL DEFAULT ''")
 
     def _connect_postgres(self):
         import psycopg
@@ -207,7 +221,7 @@ class Store:
 
     def get_user(self, user_id: int) -> dict | None:
         row = self._execute(
-            "SELECT id,name,email,phone,role,created_at FROM users WHERE id=?", (user_id,)
+            "SELECT id,name,email,phone,telegram_chat_id,role,created_at FROM users WHERE id=?", (user_id,)
         ).fetchone()
         return dict(row) if row else None
 
@@ -216,7 +230,7 @@ class Store:
 
     def list_users(self, limit: int = 200) -> list[dict]:
         rows = self._execute(
-            "SELECT id,name,email,phone,role,created_at FROM users ORDER BY id LIMIT ?",
+            "SELECT id,name,email,phone,telegram_chat_id,role,created_at FROM users ORDER BY id LIMIT ?",
             (limit,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -241,7 +255,7 @@ class Store:
         if not token:
             return None
         row = self._execute(
-            "SELECT s.*, u.name, u.email, u.phone, u.role FROM sessions s"
+            "SELECT s.*, u.name, u.email, u.phone, u.telegram_chat_id, u.role FROM sessions s"
             " JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
             (token_hash(token),),
         ).fetchone()
@@ -252,6 +266,7 @@ class Store:
             return None
         user = {"id": row["user_id"], "name": row["name"],
                 "email": row["email"], "phone": row["phone"],
+                "telegram_chat_id": row["telegram_chat_id"] if "telegram_chat_id" in row.keys() else "",
                 "role": row["role"] if "role" in row.keys() else "user"}
         return user, dict(row)
 
@@ -505,3 +520,61 @@ class Store:
         with self._lock:
             self._execute("UPDATE notifications SET status=?,detail=? WHERE id=?",(status,detail[:300],nid))
         return self.get_notification(nid)
+
+
+    # --- app settings / telegram / web push subscriptions ------------------
+    def get_setting(self, key):
+        row = self._execute(
+            "SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_setting(self, key, value):
+        with self._lock:
+            if self.get_setting(key) is None:
+                self._execute("INSERT INTO app_settings(key,value) VALUES(?,?)",
+                              (key, value))
+            else:
+                self._execute("UPDATE app_settings SET value=? WHERE key=?",
+                              (value, key))
+
+    def set_telegram_chat_id(self, user_id, chat_id):
+        with self._lock:
+            self._execute("UPDATE users SET telegram_chat_id=? WHERE id=?",
+                          (chat_id, user_id))
+        return self.get_user(user_id)
+
+    def add_push_subscription(self, user_id, endpoint, p256dh, auth):
+        with self._lock:
+            existing = self._execute(
+                "SELECT id FROM push_subscriptions WHERE endpoint=?",
+                (endpoint,)).fetchone()
+            if existing:
+                self._execute(
+                    "UPDATE push_subscriptions SET user_id=?,p256dh=?,auth=?"
+                    " WHERE endpoint=?", (user_id, p256dh, auth, endpoint))
+            else:
+                self._insert(
+                    "INSERT INTO push_subscriptions"
+                    "(user_id,endpoint,p256dh,auth,created_at)"
+                    " VALUES(?,?,?,?,?)",
+                    (user_id, endpoint, p256dh, auth, _now().isoformat()))
+        return self.list_push_subscriptions(user_id)
+
+    def list_push_subscriptions(self, user_id):
+        rows = self._execute(
+            "SELECT id,user_id,endpoint,p256dh,auth,created_at"
+            " FROM push_subscriptions WHERE user_id=? ORDER BY id",
+            (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_push_subscription(self, user_id, endpoint):
+        with self._lock:
+            cur = self._execute(
+                "DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=?",
+                (user_id, endpoint))
+        return cur.rowcount
+
+    def delete_push_endpoint(self, endpoint):
+        with self._lock:
+            self._execute(
+                "DELETE FROM push_subscriptions WHERE endpoint=?", (endpoint,))

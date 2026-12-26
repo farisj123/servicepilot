@@ -448,7 +448,9 @@ function renderProfile() {
   if (!currentUser) return;
   const grid = el("div", "", "profile-grid");
   [["Name", currentUser.name], ["Email", currentUser.email],
-   ["Phone", currentUser.phone || "Not added"], ["Role", currentUser.role]]
+   ["Phone", currentUser.phone || "Not added"],
+   ["Telegram", currentUser.telegram_chat_id || "Not linked"],
+   ["Role", currentUser.role]]
     .forEach(([label, value]) => {
       const d = el("div"); d.append(el("span", label), el("strong", value || "—")); grid.append(d);
     });
@@ -649,4 +651,121 @@ if ($("loadDemo")) $("loadDemo").onclick = () => {
     box.textContent = Object.entries(d.meta_apis || {}).map(([k,v]) =>
       `${names[k] || k}: ${v.configured ? "✅ configured" : "⚪ not configured"}`).join(" · ");
   } catch { box.textContent = "Meta APIs status unavailable."; }
+})();
+
+
+/* ---------- free unlimited updates: Web Push + Telegram ---------- */
+function urlB64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+async function swRegistration() {
+  if (!("serviceWorker" in navigator)) return null;
+  return navigator.serviceWorker.register("/sw.js", { scope: "/" });
+}
+async function refreshPushStatus() {
+  const box = $("pushStatus"); if (!box || !currentUser) return;
+  try {
+    const d = await api("/api/push/status");
+    const tg = $("telegramChatId");
+    if (tg && document.activeElement !== tg) tg.value = d.telegram.chat_id || "";
+    const tgs = $("telegramStatus");
+    if (tgs) tgs.textContent = d.telegram.configured
+      ? (d.telegram.linked ? "Telegram linked ✅" : "Telegram bot ready — link your chat ID.")
+      : "Telegram bot not configured on server yet (chat ID can still be saved).";
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      box.textContent = "This browser does not support Web Push. On iPhone, add IT Pilot to the Home Screen first, then enable notifications.";
+      return;
+    }
+    const reg = await swRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    $("disablePush").classList.toggle("hidden", !sub);
+    box.textContent = sub
+      ? `✅ Notifications enabled on this device (${d.web_push.subscribed_devices} device(s) subscribed). Free and unlimited.`
+      : (Notification.permission === "denied"
+          ? "Notifications are blocked in this browser's settings. Allow notifications for this site, then tap Enable."
+          : "Notifications not enabled on this device yet. Tap Enable notifications — free and unlimited.");
+  } catch (e) { box.textContent = "Notification status unavailable: " + e.message; }
+}
+if ($("enablePush")) $("enablePush").onclick = async () => {
+  const box = $("pushStatus");
+  try {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      box.textContent = "This browser does not support Web Push. On iPhone, add IT Pilot to the Home Screen first.";
+      return;
+    }
+    box.textContent = "Enabling notifications…";
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      box.textContent = "Notification permission was not granted. Allow notifications for this site, then try again.";
+      return;
+    }
+    const d = await api("/api/push/status");
+    if (!d.web_push.configured || !d.web_push.public_key) {
+      box.textContent = "Web Push is not configured on the server yet.";
+      return;
+    }
+    const reg = await swRegistration();
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlB64ToUint8Array(d.web_push.public_key) });
+    const saved = await api("/api/push/subscribe", { method: "POST",
+      body: JSON.stringify(sub.toJSON()) });
+    box.textContent = "✅ " + saved.message + " Sending a test…";
+    const t = await api("/api/push/test", { method: "POST", body: "{}" });
+    box.textContent = `✅ Notifications enabled (${saved.subscribed_devices} device(s)). Test: ${t.notification.status}.`;
+    refreshPushStatus();
+  } catch (e) { box.textContent = "Could not enable notifications: " + e.message; }
+};
+if ($("testPush")) $("testPush").onclick = async () => {
+  const box = $("pushStatus");
+  try {
+    const t = await api("/api/push/test", { method: "POST", body: "{}" });
+    box.textContent = `Test notification: ${t.notification.status} — ${t.notification.detail}`;
+  } catch (e) { box.textContent = e.message; }
+};
+if ($("disablePush")) $("disablePush").onclick = async () => {
+  const box = $("pushStatus");
+  try {
+    const reg = await swRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      await api("/api/push/unsubscribe", { method: "POST",
+        body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe();
+    }
+    box.textContent = "Notifications disabled on this device.";
+    refreshPushStatus();
+  } catch (e) { box.textContent = e.message; }
+};
+if ($("telegramForm")) $("telegramForm").onsubmit = async e => {
+  e.preventDefault();
+  const out = $("telegramStatus");
+  try {
+    const d = await api("/api/profile/telegram", { method: "PUT",
+      body: JSON.stringify({ chat_id: $("telegramChatId").value.trim() }) });
+    if (currentUser) currentUser.telegram_chat_id = d.user.telegram_chat_id;
+    renderProfile();
+    out.textContent = d.detail;
+  } catch (err) { out.textContent = err.message; }
+};
+const _enterAppPush = enterApp;
+enterApp = function(user) { _enterAppPush(user); refreshPushStatus(); };
+swRegistration().catch(() => {});
+
+// Free channels status (honest, env/DB-based) on Contact page
+(async () => {
+  const box = document.getElementById("freeStatus");
+  if (!box) return;
+  try {
+    const r = await fetch("/api/meta-status");
+    const d = await r.json();
+    const names = {web_push: "Web Push notifications", telegram: "Telegram Bot API"};
+    box.textContent = Object.entries(d.free_channels || {}).map(([k, v]) =>
+      `${names[k] || k}: ${v.configured ? "✅ configured (free, unlimited)" : "⚪ not configured"}`).join(" · ");
+  } catch { box.textContent = "Free channels status unavailable."; }
 })();

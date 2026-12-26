@@ -5,6 +5,8 @@
 <title>IT Pilot — IT Helpdesk | Faris Ali Javed</title>
 <meta name="description" content="IT Pilot: secure IT helpdesk with smart ticket triage, suggested solutions, assistant, statistics and email/phone updates. By Faris Ali Javed.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b3b8f'/%3E%3Cpath d='M10 32 54 12 40 52 31 38Z' fill='white'/%3E%3Cpath d='M31 38 54 12' stroke='%2314b8a6' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b3b8f">
 <link rel="stylesheet" href="/static/styles.css?v=video-frame-1">
 </head>
 <body>
@@ -174,6 +176,9 @@
       <h2>Meta APIs</h2>
       <p class="hint">WhatsApp Business Cloud API sends ticket and recovery updates to your registered phone when configured. Meta includes 1,000 free service conversations a month; after that utility/authentication template messages are charged per message — it is not unlimited.</p>
       <div id="metaStatus" class="hint">Checking Meta APIs status…</div>
+      <h2>Free unlimited updates</h2>
+      <p class="hint">Web Push browser notifications and Telegram Bot API messages are free with no per-message charge. Enable notifications in Profile &amp; security after signing in.</p>
+      <div id="freeStatus" class="hint">Checking free channels status…</div>
     </div>
   </section>
 </div>
@@ -297,7 +302,7 @@
       <section class="page hidden" data-page="updates">
         <h1>Updates</h1>
         <section class="card">
-          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Phone updates are sent via WhatsApp (Meta Cloud API) or SMS when configured — never shown as sent unless delivered.</p>
+          <p class="hint">Email and phone updates for your tickets. Email is sent via Brevo API. Free Web Push (subscribed devices) and Telegram updates are unlimited. Phone updates are sent via WhatsApp (Meta Cloud API) or SMS when configured — never shown as sent unless delivered.</p>
           <div class="stats" id="updateCounts"></div>
           <div class="row"><button class="btn ghost" type="button" id="testDelivery">Send test email &amp; text</button>
           <span id="testDeliveryResult" class="hint" aria-live="polite"></span></div>
@@ -316,6 +321,24 @@
 
       <section class="page hidden" data-page="profile">
         <h1>Profile &amp; security</h1>
+        <section class="card">
+          <h2>🔔 Free updates — Web Push &amp; Telegram</h2>
+          <p class="hint">Free and unlimited: browser notifications on this device, and Telegram messages. Ticket created / solved / reopened and recovery codes are sent to your subscribed devices.</p>
+          <div class="row">
+            <button class="btn primary" type="button" id="enablePush">🔔 Enable notifications</button>
+            <button class="btn ghost" type="button" id="testPush">Send test notification</button>
+            <button class="btn ghost hidden" type="button" id="disablePush">Disable on this device</button>
+          </div>
+          <p id="pushStatus" class="hint" aria-live="polite">Checking notification status…</p>
+          <form id="telegramForm">
+            <label>Telegram chat ID (optional)
+              <input id="telegramChatId" type="text" inputmode="numeric" maxlength="30" placeholder="e.g. 123456789">
+            </label>
+            <p class="hint">Message the IT Pilot Telegram bot once (/start), then paste your numeric chat ID here. Leave blank and save to unlink.</p>
+            <div class="row"><button class="btn" type="submit">Save Telegram</button>
+            <span id="telegramStatus" class="hint" aria-live="polite"></span></div>
+          </form>
+        </section>
         <section class="card">
           <div id="profileBox"></div>
           <p class="security-badge">🛡 Security level: Strong</p>
@@ -370,6 +393,6 @@
   <a href="https://www.linkedin.com/in/faris-a-javed/" target="_blank" rel="noopener">LinkedIn</a> ·
   <a href="/docs">API docs</a> · © 2026 Faris Ali Javed</span>
 </footer>
-<script src="/static/app.js?v=persistent-db-1"></script>
+<script src="/static/app.js?v=web-push-1"></script>
 </body>
 </html>

@@ -20,3 +20,11 @@ services:
         value: farisjaved31@gmail.com
       - key: BREVO_SENDER_NAME
         value: IT Pilot
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: https://it-pilot.onrender.com

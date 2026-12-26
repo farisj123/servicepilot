@@ -21,7 +21,8 @@ from .auth import (DUMMY_HASH, new_token, normalise_email, normalise_phone,
                    verify_password)
 from .assistant import answer as assistant_answer
 from .classifier import classify_ticket
-from .notify import Notifier, meta_status
+from .notify import (Notifier, free_channels_status, get_or_create_vapid,
+                     meta_status, send_telegram, telegram_configured)
 from .store import SESSION_HOURS, Store
 
 STATIC = Path(__file__).parent / "static"
@@ -67,6 +68,13 @@ class RoleRequest(BaseModel):
 class ReviewRequest(BaseModel):
     rating: int = Field(..., ge=1, le=5)
     text: str = Field(..., min_length=2, max_length=1000)
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str = Field(..., min_length=10, max_length=2000)
+    keys: dict = Field(...)
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str = Field(..., min_length=10, max_length=2000)
+class TelegramRequest(BaseModel):
+    chat_id: str = Field(default="", max_length=30)
 class AttachmentRequest(BaseModel):
     filename: str = Field(..., min_length=1, max_length=200)
     content_type: str = Field(default="application/octet-stream", max_length=100)
@@ -102,7 +110,7 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; "
             "style-src 'self'; img-src 'self' data:; "
             "media-src 'self'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com; "
-            "base-uri 'none'; frame-ancestors 'none'")
+            "worker-src 'self'; base-uri 'none'; frame-ancestors 'none'")
         if request.url.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
         return r
 
@@ -124,7 +132,7 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                             httponly=True, samesite="lax", secure=secure, path="/")
         response.set_cookie(CSRF_COOKIE, csrf, max_age=SESSION_HOURS*3600,
                             httponly=False, samesite="lax", secure=secure, path="/")
-        return {"user": {k: user.get(k, "") for k in ("id","name","email","phone","role")}}
+        return {"user": {k: user.get(k, "") for k in ("id","name","email","phone","telegram_chat_id","role")}}
 
     @app.get("/api/health", tags=["system"])
     def health(): return {"status": "ok", "service": "ai-it-helpdesk",
@@ -136,6 +144,17 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.get("/dashboard", include_in_schema=False)
     @app.get("/forgot-password", include_in_schema=False)
     def index(): return FileResponse(STATIC / "index.html")
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        return FileResponse(STATIC / "sw.js",
+                            media_type="application/javascript",
+                            headers={"Service-Worker-Allowed": "/",
+                                     "Cache-Control": "no-cache"})
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    def manifest():
+        return FileResponse(STATIC / "manifest.webmanifest",
+                            media_type="application/manifest+json")
 
     _demo_cache = {}
     def _demo_bytes():
@@ -178,7 +197,8 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     @app.get("/api/meta-status", tags=["system"])
     def meta_api_status():
         """Meta APIs integration status (env presence only, never fake)."""
-        return {"meta_apis": meta_status(env)}
+        return {"meta_apis": meta_status(env),
+                "free_channels": free_channels_status(store, env)}
 
     @app.get("/api/queue", tags=["system"])
     def queue():
@@ -233,7 +253,7 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         signed_in = store.session_user(request.cookies.get(SESSION_COOKIE))
         if signed_in and normalise_email(req.email) == signed_in[0]["email"]:
             return {"user": {k: signed_in[0].get(k, "") for k in
-                    ("id", "name", "email", "phone", "role")},
+                    ("id", "name", "email", "phone", "telegram_chat_id", "role")},
                     "already_signed_in": True,
                     "message": f"Already signed in as {signed_in[0]['email']}."}
         if not limiter.allow("login:" + key(request, req.email)):
@@ -268,7 +288,9 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                 "delivery": delivery["status"], "detail": delivery["detail"],
                 "sms_delivery": delivery.get("sms_status"),
                 "sms_detail": delivery.get("sms_detail"),
-                "whatsapp_delivery": delivery.get("whatsapp_status")}
+                "whatsapp_delivery": delivery.get("whatsapp_status"),
+                "telegram_delivery": delivery.get("telegram_status"),
+                "push_delivery": delivery.get("push_status")}
 
     @app.post("/api/auth/reset-password", tags=["auth"])
     def reset_password(req: ResetPasswordRequest, request: Request):
@@ -471,6 +493,79 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
     def notifications(request: Request):
         user, _ = require_user(request)
         return {"notifications": store.list_notifications(user["id"])}
+
+    @app.get("/api/push/status", tags=["notifications"])
+    def push_status(request: Request):
+        user, _ = require_user(request)
+        pub, priv = get_or_create_vapid(store, env)
+        return {"web_push": {"configured": bool(pub and priv),
+                             "public_key": pub,
+                             "subscribed_devices":
+                                 len(store.list_push_subscriptions(user["id"])),
+                             "note": "Free unlimited browser notifications."},
+                "telegram": {"configured": telegram_configured(env),
+                             "linked": bool(user.get("telegram_chat_id")),
+                             "chat_id": user.get("telegram_chat_id") or "",
+                             "note": "Free unlimited Telegram updates when "
+                                     "the bot token is set."}}
+
+    @app.post("/api/push/subscribe", status_code=201, tags=["notifications"])
+    def push_subscribe(req: PushSubscriptionRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        p256dh = str(req.keys.get("p256dh") or "")
+        auth = str(req.keys.get("auth") or "")
+        if not req.endpoint.startswith("https://"):
+            raise HTTPException(422, "Push endpoint must be https.")
+        if not (20 <= len(p256dh) <= 200 and 8 <= len(auth) <= 100):
+            raise HTTPException(422, "Invalid push subscription keys.")
+        subs = store.add_push_subscription(user["id"], req.endpoint,
+                                           p256dh, auth)
+        store.audit(user["id"], "push_subscribed", f"devices {len(subs)}")
+        return {"subscribed_devices": len(subs),
+                "message": "Notifications enabled on this device."}
+
+    @app.post("/api/push/unsubscribe", tags=["notifications"])
+    def push_unsubscribe(req: PushUnsubscribeRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        removed = store.delete_push_subscription(user["id"], req.endpoint)
+        store.audit(user["id"], "push_unsubscribed", f"removed {removed}")
+        return {"removed": removed,
+                "subscribed_devices":
+                    len(store.list_push_subscriptions(user["id"]))}
+
+    @app.post("/api/push/test", tags=["notifications"])
+    def push_test(request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        result = notifier.send_test_push(user)
+        store.audit(user["id"], "push_test", result["status"])
+        return {"notification": result}
+
+    @app.put("/api/profile/telegram", tags=["notifications"])
+    def link_telegram(req: TelegramRequest, request: Request):
+        user, session = require_user(request); require_csrf(request, session)
+        chat_id = req.chat_id.strip()
+        if chat_id and not re.fullmatch(r"-?\d{5,20}", chat_id):
+            raise HTTPException(422, "Enter your numeric Telegram chat ID, "
+                                     "or leave blank to unlink.")
+        updated = store.set_telegram_chat_id(user["id"], chat_id)
+        store.audit(user["id"], "telegram_link",
+                    "linked" if chat_id else "unlinked")
+        detail = ("Telegram unlinked." if not chat_id else
+                  "Chat ID saved. Telegram bot is not configured on this "
+                  "server yet (TELEGRAM_BOT_TOKEN missing).")
+        if chat_id and telegram_configured(env):
+            try:
+                send_telegram(chat_id, "IT Pilot linked. Ticket and "
+                              "recovery updates will arrive here (free).", env)
+                detail = "Telegram linked — confirmation message sent."
+            except Exception:
+                detail = ("Chat ID saved, but the confirmation message "
+                          "failed. Message the bot once (/start), then "
+                          "save again.")
+        return {"user": {k: updated.get(k, "") for k in
+                ("id", "name", "email", "phone", "telegram_chat_id", "role")},
+                "telegram_configured": telegram_configured(env),
+                "detail": detail}
 
     @app.post("/api/classify", tags=["triage"])
     def classify(req: TicketRequest, request: Request):

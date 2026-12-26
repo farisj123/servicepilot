@@ -1,4 +1,4 @@
-"""Email (Brevo), WhatsApp (Meta Cloud API) and SMS notifications, env only.
+"""Email (Brevo), WhatsApp/SMS, Telegram and Web Push notifications.
 
 Copyright (c) 2026 Faris Ali Javed. MIT licence — see LICENSE.
 
@@ -9,6 +9,7 @@ silently lost. Senders are injectable for tests.
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -19,6 +20,106 @@ from email.message import EmailMessage
 
 log = logging.getLogger("helpdesk.notify")
 
+
+
+# --- free unlimited channels: Telegram Bot API + Web Push (VAPID) --------
+def telegram_configured(env=os.environ) -> bool:
+    return bool(env.get("TELEGRAM_BOT_TOKEN"))
+
+
+def send_telegram(chat_id: str, body: str, env=os.environ) -> None:
+    """Telegram Bot API sendMessage. Free, no per-message charge.
+    Env: TELEGRAM_BOT_TOKEN (secret, host only, from @BotFather).
+    The user must message the bot once, then link their numeric chat id
+    in Profile; bots cannot message a user who never started them."""
+    payload = {"chat_id": str(chat_id), "text": body}
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN']}/sendMessage",
+        data=json.dumps(payload).encode(), method="POST",
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode() or "{}")
+    if not data.get("ok"):
+        raise RuntimeError("Telegram API rejected the message")
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def get_or_create_vapid(store, env=os.environ):
+    """Return (public_key_b64url, private_key_pem) or (None, None).
+
+    Env VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY win. Otherwise a key pair is
+    generated once server-side and stored in the app_settings table of the
+    (persistent) database, so subscriptions survive redeploys. The private
+    key is never sent to browsers or logged."""
+    pub, priv = env.get("VAPID_PUBLIC_KEY"), env.get("VAPID_PRIVATE_KEY")
+    if pub and priv:
+        return pub, priv
+    try:
+        from py_vapid import Vapid
+        from cryptography.hazmat.primitives import serialization
+    except ImportError:
+        return None, None
+    if store is not None:
+        pub = store.get_setting("vapid_public_key")
+        priv = store.get_setting("vapid_private_key")
+        if pub and priv:
+            return pub, priv
+    vapid = Vapid()
+    vapid.generate_keys()
+    raw = vapid.public_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint)
+    pub = _b64url(raw)
+    priv = vapid.private_pem().decode()
+    if store is not None:
+        store.set_setting("vapid_public_key", pub)
+        store.set_setting("vapid_private_key", priv)
+    return pub, priv
+
+
+def web_push_configured(store=None, env=os.environ) -> bool:
+    pub, priv = get_or_create_vapid(store, env)
+    return bool(pub and priv)
+
+
+def send_web_push(subscription: dict, payload: dict, private_key: str,
+                  env=os.environ) -> None:
+    """Send one Web Push message (RFC 8030/8291/8292) via pywebpush.
+    Raises WebPushException with .response.status_code 404/410 when the
+    subscription is gone."""
+    from pywebpush import webpush
+    from py_vapid import Vapid
+    # Accept PEM (DB-generated) or raw base64url private key (env).
+    vapid_key = (Vapid.from_pem(private_key.encode())
+                 if "BEGIN" in private_key
+                 else Vapid.from_string(private_key))
+    sub = {"endpoint": subscription["endpoint"],
+           "keys": {"p256dh": subscription["p256dh"],
+                    "auth": subscription["auth"]}}
+    subject = env.get("VAPID_SUBJECT") or "https://it-pilot.onrender.com"
+    webpush(subscription_info=sub, data=json.dumps(payload),
+            vapid_private_key=vapid_key,
+            vapid_claims={"sub": subject}, ttl=86400, timeout=15)
+
+
+def free_channels_status(store=None, env=os.environ) -> dict:
+    """Honest status of the free unlimited channels (no fake connected)."""
+    def st(configured, note):
+        return {"configured": bool(configured),
+                "status": "configured" if configured else "not configured",
+                "note": note}
+    return {
+        "web_push": st(web_push_configured(store, env),
+                       "Free unlimited browser notifications to subscribed "
+                       "devices (VAPID). Tap Enable notifications in Profile."),
+        "telegram": st(telegram_configured(env),
+                       "Free unlimited Telegram Bot API updates when "
+                       "TELEGRAM_BOT_TOKEN is set and the user links a chat id."),
+    }
 
 def brevo_configured(env=os.environ) -> bool:
     return bool(env.get("BREVO_API_KEY"))
@@ -188,12 +289,79 @@ class Notifier:
     """Dispatches to email + SMS, always recording an outbox row."""
 
     def __init__(self, store, email_sender=None, sms_sender=None, env=None,
-                 brevo_sender=None):
+                 brevo_sender=None, telegram_sender=None, push_sender=None):
         self.store = store
         self.env = os.environ if env is None else env
         self.email_sender = email_sender  # None -> real SMTP if configured
         self.sms_sender = sms_sender
         self.brevo_sender = brevo_sender  # injectable for tests
+        self.telegram_sender = telegram_sender  # injectable for tests
+        self.push_sender = push_sender  # injectable for tests
+
+    def _dispatch_telegram(self, user, ticket_id, subject, body,
+                           outbox_body=None) -> dict:
+        chat_id = str(user.get("telegram_chat_id") or "")
+        if self.telegram_sender is None and not telegram_configured(self.env):
+            status = "logged"
+            detail = ("Telegram not configured (TELEGRAM_BOT_TOKEN missing); "
+                      "logged in app outbox")
+        else:
+            try:
+                if self.telegram_sender is not None:
+                    self.telegram_sender(chat_id, body)
+                else:
+                    send_telegram(chat_id, body, self.env)
+                status, detail = "sent", "Sent via Telegram Bot API (free)"
+            except Exception as exc:
+                status = "failed"
+                detail = f"Telegram delivery failed: {type(exc).__name__}"[:300]
+        return self.store.add_notification(
+            user["id"], ticket_id, "telegram", chat_id, subject,
+            outbox_body if outbox_body is not None else body, status, detail)
+
+    def _dispatch_push(self, user, ticket_id, subject, body,
+                       outbox_body=None) -> dict:
+        subs = self.store.list_push_subscriptions(user["id"])
+        payload = {"title": subject, "body": body, "url": "/dashboard"}
+        if not subs:
+            status = "logged"
+            detail = ("No subscribed devices yet; tap Enable notifications "
+                      "in Profile")
+        else:
+            sent = failed = 0
+            pub, priv = (None, None) if self.push_sender is not None else \
+                get_or_create_vapid(self.store, self.env)
+            for sub in subs:
+                try:
+                    if self.push_sender is not None:
+                        self.push_sender(sub, payload)
+                    elif not priv:
+                        raise RuntimeError("VAPID keys unavailable")
+                    else:
+                        send_web_push(sub, payload, priv, self.env)
+                    sent += 1
+                except Exception as exc:
+                    failed += 1
+                    code = getattr(getattr(exc, "response", None),
+                                   "status_code", None)
+                    if code in (404, 410):
+                        self.store.delete_push_endpoint(sub["endpoint"])
+            if sent:
+                status = "sent"
+                detail = (f"Web Push sent to {sent} device(s) (free)"
+                          + (f"; {failed} failed" if failed else ""))
+            else:
+                status = "failed"
+                detail = f"Web Push failed on {failed} device(s)"
+        return self.store.add_notification(
+            user["id"], ticket_id, "web_push", "subscribed device(s)",
+            subject, outbox_body if outbox_body is not None else body,
+            status, detail)
+
+    def send_test_push(self, user: dict) -> dict:
+        return self._dispatch_push(
+            user, None, "IT Pilot test notification",
+            "Web Push is working. Ticket updates will arrive like this.")
 
     def send_password_reset(self, user: dict, code: str) -> dict:
         """Email a 6-digit recovery code via Brevo; record outbox status.
@@ -260,6 +428,23 @@ class Notifier:
             result.update({"sms_status": sms_status, "sms_detail": sms_detail,
                            "whatsapp_status": sms_status if whatsapp_configured(self.env) else None,
                            "sms_notification_id": sms_row["id"]})
+        safe = ("Password recovery code requested. The code was sent to your "
+                "linked Telegram / subscribed devices if configured; "
+                "it is not stored here.")
+        if user.get("telegram_chat_id"):
+            tg = self._dispatch_telegram(
+                user, None, subject,
+                f"IT Pilot recovery code: {code}. Expires in 30 minutes. "
+                "Do not share it.", outbox_body=safe)
+            result.update({"telegram_status": tg["status"],
+                           "telegram_detail": tg["detail"]})
+        if self.store.list_push_subscriptions(user["id"]):
+            push = self._dispatch_push(
+                user, None, subject,
+                f"IT Pilot recovery code: {code}. Expires in 30 minutes.",
+                outbox_body=safe)
+            result.update({"push_status": push["status"],
+                           "push_detail": push["detail"]})
         return result
 
     def notify_ticket(self, user: dict, ticket: dict, event: str) -> list[dict]:
@@ -279,6 +464,15 @@ class Notifier:
             sms_body = (f"IT Pilot: ticket #{ticket['id']} {event}. "
                         f"{ticket['category']}/{ticket['priority']}, status {ticket['status']}.")
             results.append(self._dispatch(user, ticket, phone_channel(self.env), user["phone"], subject, sms_body))
+        short = (f"IT Pilot: ticket #{ticket['id']} {event}. "
+                 f"{ticket['category']}/{ticket['priority']}, "
+                 f"status {ticket['status']}.")
+        if user.get("telegram_chat_id"):
+            results.append(self._dispatch_telegram(
+                user, ticket["id"] or None, subject, short))
+        if ticket["id"] and self.store.list_push_subscriptions(user["id"]):
+            results.append(self._dispatch_push(
+                user, ticket["id"], subject, short))
         return results
 
     def _dispatch(self, user, ticket, channel, destination, subject, body) -> dict:
@@ -325,6 +519,13 @@ class Notifier:
         if "recovery code" in subject.lower():
             return self.store.update_notification(row["id"], row["status"],
                 "Recovery codes cannot be retried; request a new code.")
+        if channel in ("telegram", "web_push"):
+            user = self.store.get_user(row["user_id"]) or {"id": row["user_id"]}
+            fresh = (self._dispatch_telegram(user, row["ticket_id"], subject, body)
+                     if channel == "telegram" else
+                     self._dispatch_push(user, row["ticket_id"], subject, body))
+            return self.store.update_notification(row["id"], fresh["status"],
+                                                  fresh["detail"])
         sender = self.email_sender if channel == "email" else self.sms_sender  # sms/whatsapp
         configured = ((smtp_configured(self.env) or brevo_configured(self.env)
                        or self.brevo_sender is not None) if channel == "email"
@@ -364,4 +565,11 @@ class Notifier:
         if user.get("phone"):
             results.append(self._dispatch(user, fake, phone_channel(self.env), user["phone"], subject,
                                          "IT Pilot test message. Ticket updates will arrive like this."))
+        if user.get("telegram_chat_id"):
+            results.append(self._dispatch_telegram(
+                user, None, subject,
+                "IT Pilot test message. Ticket updates will arrive like this."))
+        results.append(self._dispatch_push(
+            user, None, subject,
+            "IT Pilot test notification. Ticket updates will arrive like this."))
         return results

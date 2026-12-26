@@ -74,6 +74,44 @@ class SpaceFeatureTests(unittest.TestCase):
                              headers=self.headers, json={})
         self.assertEqual(r.json()["notification"]["status"], "logged")
 
+    def test_duplicate_ticket_warn_and_confirm(self):
+        r = self.client.post("/api/tickets", headers=self.headers,
+                             json={"text": "Office Wi-Fi is down for everyone"})
+        self.assertEqual(r.status_code, 201)
+        dup = self.client.post("/api/tickets", headers=self.headers,
+                               json={"text": "Office Wi-Fi down for everyone today"})
+        self.assertEqual(dup.status_code, 409)
+        detail = dup.json()["detail"]
+        self.assertEqual(detail["duplicate_tickets"][0]["id"], r.json()["ticket"]["id"])
+        ok = self.client.post("/api/tickets", headers=self.headers, json={
+            "text": "Office Wi-Fi down for everyone today", "confirm_duplicate": True})
+        self.assertEqual(ok.status_code, 201)
+        other = self.client.post("/api/tickets", headers=self.headers,
+                                 json={"text": "Printer paper jam on second floor"})
+        self.assertEqual(other.status_code, 201)
+
+    def test_attachment_admin_can_download(self):
+        import base64
+        r = self.client.post("/api/tickets", headers=self.headers,
+                             json={"text": "Laptop screen flickering badly"})
+        tid = r.json()["ticket"]["id"]
+        data = base64.b64encode(b"hello attachment").decode()
+        up = self.client.post(f"/api/tickets/{tid}/attachments", headers=self.headers,
+            json={"filename": "note.txt", "content_type": "text/plain", "data_base64": data})
+        self.assertEqual(up.status_code, 201, up.text)
+        att_id = up.json()["attachment"]["id"]
+        admin = TestClient(self.client.app)
+        h = {"X-CSRF-Token": admin.get("/api/auth/csrf").json()["csrf_token"]}
+        admin.post("/api/auth/signup", headers=h, json={
+            "name": "Admin User", "email": "admin@example.com",
+            "phone": "", "password": "StrongPass123"})
+        listed = admin.get(f"/api/tickets/{tid}/attachments").json()["attachments"]
+        self.assertEqual([a["filename"] for a in listed], ["note.txt"])
+        dl = admin.get(f"/api/attachments/{att_id}")
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl.content, b"hello attachment")
+        self.assertIn("attachment", dl.headers["content-disposition"])
+
     def test_test_delivery(self):
         r = self.client.post("/api/notifications/test", headers=self.headers, json={})
         self.assertEqual(r.status_code, 200)

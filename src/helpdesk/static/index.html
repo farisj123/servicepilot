@@ -250,6 +250,11 @@
         <section class="card">
           <label for="ticket">Describe the IT issue</label>
           <textarea id="ticket" rows="5" maxlength="2000" placeholder="e.g. The office Wi-Fi is down and nobody can work"></textarea>
+          <label for="ticketFiles">📎 Attach document / image / PDF / video (optional)</label>
+          <input id="ticketFiles" type="file" multiple
+            accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,video/mp4,text/plain,.txt">
+          <p class="hint">Attach a screenshot, photo, PDF document, text file or MP4 video while submitting (max 4 files, 2 MB each). The admin/agent can see and download your attachments on the ticket.</p>
+          <p id="ticketFilesInfo" class="hint" aria-live="polite"></p>
           <div class="row">
             <button id="submitTicket" class="btn primary" type="button">Submit ticket</button>
             <select id="sample" aria-label="Try a sample ticket">

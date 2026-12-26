@@ -56,6 +56,7 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(..., max_length=128)
 class TicketRequest(BaseModel):
     text: str = Field(..., min_length=3, max_length=2000)
+    confirm_duplicate: bool = False
 class BatchRequest(BaseModel):
     tickets: list[str] = Field(..., min_length=1, max_length=50)
 class StatusRequest(BaseModel):
@@ -79,6 +80,15 @@ class AttachmentRequest(BaseModel):
     filename: str = Field(..., min_length=1, max_length=200)
     content_type: str = Field(default="application/octet-stream", max_length=100)
     data_base64: str = Field(..., max_length=3_000_000)
+
+_STOP = {"the","a","an","is","are","my","i","to","and","or","of","in","on","for","it","not","no","can","cannot","will","with","this","that","me","please"}
+def _tokens(text):
+    import re
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP and len(w) > 1}
+def _similar(a, b):
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb: return 0.0
+    return len(ta & tb) / len(ta | tb)
 
 def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
                brevo_sender=None):
@@ -360,6 +370,17 @@ def create_app(db_path=None, email_sender=None, sms_sender=None, env=None,
         user, session = require_user(request); require_csrf(request, session)
         text = " ".join(req.text.split())
         if len(text) < 3: raise HTTPException(422, "Describe the issue in a few words.")
+        if not req.confirm_duplicate:
+            dupes = [t for t in store.search_tickets(user, "", "open", "")
+                     if t["user_id"] == user["id"] and _similar(text, t["text"]) >= 0.5]
+            if dupes:
+                raise HTTPException(409, detail={
+                    "message": "You already have a similar open ticket. "
+                               "Please check it first, or confirm this is a different issue.",
+                    "duplicate_tickets": [{"id": t["id"], "text": t["text"],
+                        "status": t["status"], "category": t["category"],
+                        "priority": t["priority"], "created_at": t["created_at"]}
+                        for t in dupes[:3]]})
         try: result = classify_ticket(text).to_dict()
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
         ticket = store.create_ticket(user["id"], text, result)

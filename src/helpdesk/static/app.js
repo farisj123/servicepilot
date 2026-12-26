@@ -10,7 +10,11 @@ async function api(path, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.");
+  if (!res.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail
+      : (data.detail && data.detail.message) || "Something went wrong. Please try again.");
+    err.status = res.status; err.detail = data.detail; throw err;
+  }
   return data;
 }
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
@@ -327,11 +331,7 @@ function ticketCard(t) {
     if (f.size > 2_000_000) { alert("File is over 2 MB."); return; }
     attBtn.disabled = true;
     try {
-      const buf = new Uint8Array(await f.arrayBuffer());
-      let bin = ""; buf.forEach(b => { bin += String.fromCharCode(b); });
-      await api(`/api/tickets/${t.id}/attachments`, { method: "POST", body: JSON.stringify({
-        filename: f.name, content_type: f.type || "application/octet-stream",
-        data_base64: btoa(bin) }) });
+      await uploadAttachment(t.id, f);
       loadAttachments(t.id, attBox);
     } catch (e) { alert(e.message); }
     finally { attBtn.disabled = false; }
@@ -345,9 +345,10 @@ async function loadAttachments(ticketId, box) {
   try {
     const { attachments } = await api(`/api/tickets/${ticketId}/attachments`);
     box.replaceChildren();
+    if (attachments.length) box.append(el("strong", "📎 Attachments (admin/agent can download):"));
     attachments.forEach(a => {
-      const link = el("a", `📎 ${a.filename} (${Math.max(1, Math.round(a.size / 1024))} KB)`);
-      link.href = `/api/attachments/${a.id}`;
+      const link = el("a", `⬇ Download ${a.filename} (${Math.max(1, Math.round(a.size / 1024))} KB)`);
+      link.href = `/api/attachments/${a.id}`; link.setAttribute("download", a.filename);
       const row = el("div"); row.append(link); box.append(row);
     });
   } catch { /* attachments are optional */ }
@@ -370,13 +371,36 @@ $("refresh").onclick = refreshAll;
 $("refreshSide").onclick = refreshAll;
 $("sample").onchange = e => { $("ticket").value = e.target.value; };
 
+async function uploadAttachment(ticketId, f) {
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = ""; buf.forEach(b => { bin += String.fromCharCode(b); });
+  return api(`/api/tickets/${ticketId}/attachments`, { method: "POST", body: JSON.stringify({
+    filename: f.name, content_type: f.type || "text/plain", data_base64: btoa(bin) }) });
+}
+$("ticketFiles").onchange = () => {
+  const files = [...($("ticketFiles").files || [])];
+  $("ticketFilesInfo").textContent = files.length
+    ? "Selected: " + files.map(f => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join(", ")
+    : "";
+};
 $("submitTicket").onclick = async () => {
   $("ticketError").textContent = "";
   const text = $("ticket").value.trim();
   if (text.length < 3) { $("ticketError").textContent = "Please describe the issue first."; return; }
+  const files = [...($("ticketFiles").files || [])];
+  if (files.length > 4) { $("ticketError").textContent = "Please attach maximum 4 files."; return; }
+  const tooBig = files.find(f => f.size > 2_000_000);
+  if (tooBig) { $("ticketError").textContent = `"${tooBig.name}" is over 2 MB.`; return; }
   $("submitTicket").disabled = true;
   try {
-    const { ticket } = await api("/api/tickets", { method: "POST", body: JSON.stringify({ text }) });
+    const { ticket } = await api("/api/tickets", { method: "POST",
+      body: JSON.stringify({ text, confirm_duplicate: $("submitTicket").dataset.confirmDuplicate === "1" }) });
+    delete $("submitTicket").dataset.confirmDuplicate;
+    let attached = 0; const failed = [];
+    for (const f of files) {
+      try { await uploadAttachment(ticket.id, f); attached++; }
+      catch { failed.push(f.name); }
+    }
     const r = $("result"); r.replaceChildren(); r.classList.remove("hidden");
     const head = el("div");
     head.append(badge(ticket.status, ticket.status), badge(prio(ticket.priority), prio(ticket.priority)), badge(ticket.category, "cat"));
@@ -386,8 +410,26 @@ $("submitTicket").onclick = async () => {
         "low confidence — routed to a human")),
       el("p", ticket.route_to_human ? "Routed to a human analyst. You will be updated by email and phone."
                                     : "An admin/agent will solve it in Tickets after fixing it."));
-    $("ticket").value = ""; refreshAll();
-  } catch (e) { $("ticketError").textContent = e.message; }
+    if (attached) r.append(el("p", `📎 ${attached} attachment(s) uploaded — admin/agent can see and download them.`));
+    if (failed.length) r.append(el("p", "Could not attach: " + failed.join(", ") +
+      " (images, PDF, MP4 or text, max 2 MB each). You can attach again from Tickets.", "error"));
+    $("ticket").value = ""; $("ticketFiles").value = ""; $("ticketFilesInfo").textContent = "";
+    refreshAll();
+  } catch (e) {
+    if (e.status === 409 && e.detail && e.detail.duplicate_tickets) {
+      const r = $("result"); r.replaceChildren(); r.classList.remove("hidden");
+      r.append(el("h3", "⚠️ Similar open ticket already exists"),
+        el("p", e.message));
+      e.detail.duplicate_tickets.forEach(t => r.append(
+        el("p", `Existing Ticket #${t.id} (${t.status}, ${t.category}): ${t.text}`)));
+      const btn = el("button", "This is a different issue — submit anyway", "btn primary");
+      btn.type = "button";
+      btn.onclick = () => { $("submitTicket").dataset.confirmDuplicate = "1"; $("submitTicket").click(); };
+      const view = el("button", "View my tickets", "btn"); view.type = "button";
+      view.onclick = () => showPage("appView", "tickets");
+      const row = el("div", "", "row"); row.append(btn, view); r.append(row);
+    } else { $("ticketError").textContent = e.message; }
+  }
   finally { $("submitTicket").disabled = false; }
 };
 
